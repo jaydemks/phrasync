@@ -27,6 +27,11 @@
       panel3: get("--panel-3", "#1d1d2a"),
       accent: get("--accent", "#dc62ff"),
       accent2: get("--accent-2", "#8d5cff"),
+      lyrics: get("--lyrics-tint", "#f9a0bb"),
+      audio: get("--audio-tint", "#a3bcdd"),
+      output: get("--output-tint", "#bdc3ff"),
+      lyricsRow: get("--lyrics-row", "#282636"),
+      wordRow: get("--word-row", "#222432"),
       success: get("--success", "#65e4b1"),
       warning: get("--warning", "#ffc66d"),
       danger: get("--danger", "#ff7188"),
@@ -35,9 +40,10 @@
   }
 
   function formatTick(seconds) {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `${m}:${(s < 10 ? "0" : "")}${s.toFixed(s % 1 ? 1 : 0)}`;
+    const millis = Math.round(seconds * 1000);
+    const whole = Math.floor(millis / 1000);
+    const fraction = String(millis % 1000).padStart(3, "0").replace(/0+$/, "");
+    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}${fraction ? "." + fraction : ""}`;
   }
 
   class Timeline {
@@ -90,11 +96,12 @@
     }
 
     get minSpan() { return Math.max(.02, 2/(Number(this.getState().fps)||30)); }
+    get maxViewStart() { return Math.max(0, this.duration() - this.viewSpan); }
 
     setView(start, span) {
       const duration = this.duration();
       this.viewSpan = clamp(span, this.minSpan, duration + 2);
-      this.viewStart = clamp(start, -0.4, Math.max(0, duration - this.viewSpan * 0.25));
+      this.viewStart = clamp(start, 0, this.maxViewStart);
       this.onView(this.viewStart, this.viewSpan);
       this.draw();
     }
@@ -457,7 +464,7 @@
       if (this.follow && !this.drag) {
         const x = this.timeToX(time);
         if (x > this.width * 0.78 || x < this.width * 0.06) {
-          this.viewStart = clamp(time - this.viewSpan * 0.35, -0.4, Math.max(0, this.duration()));
+          this.viewStart = clamp(time - this.viewSpan * 0.35, 0, this.maxViewStart);
           this.onView(this.viewStart, this.viewSpan);
         }
       }
@@ -483,16 +490,36 @@
       this.drawWave(ctx, theme, tops, state);
       this.drawPhrases(ctx, theme, tops, state, playhead);
       this.drawWords(ctx, theme, tops, state, playhead);
+      this.drawTimeGrid(ctx, theme, tops);
       if (state.exportRange) {
         const left=this.timeToX(state.exportRange.in-(state.exportOffset||0)),right=this.timeToX(state.exportRange.out-(state.exportOffset||0));
-        ctx.fillStyle="#9883ff22";ctx.fillRect(left,0,right-left,this.height);
-        ctx.strokeStyle="#b5a6ff";ctx.lineWidth=2;
+        ctx.fillStyle=`${theme.output}18`;ctx.fillRect(left,0,right-left,this.height);
+        ctx.strokeStyle=theme.output;ctx.lineWidth=2;
         for (const [x,label] of [[left,"IN"],[right,"OUT"]]) {
           ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,this.height);ctx.stroke();
-          ctx.fillStyle="#b5a6ff";ctx.fillText(label,x+4,12);
+          ctx.fillStyle=theme.output;ctx.fillText(label,x+4,12);
         }
       }
       this.drawPlayhead(ctx, theme, tops, playhead);
+    }
+
+    get tickStep() {
+      const choices = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
+      const target = this.viewSpan / (this.width / 90);
+      return choices.find(value => value >= target) || 7200;
+    }
+
+    drawTimeGrid(ctx, theme, tops) {
+      const step = this.tickStep;
+      ctx.strokeStyle = `${theme.audio}38`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let index = Math.ceil(this.viewStart / step); index * step < this.viewStart + this.viewSpan; index++) {
+        const x = Math.round(this.timeToX(index * step)) + .5;
+        ctx.moveTo(x, tops.wave);
+        ctx.lineTo(x, tops.bottom);
+      }
+      ctx.stroke();
     }
 
     drawRuler(ctx, theme, tops, state) {
@@ -505,15 +532,13 @@
       ctx.lineTo(this.width, LANES.ruler - .5);
       ctx.stroke();
 
-      const stepChoices = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60];
-      const target = this.viewSpan / (this.width / 90);
-      const step = stepChoices.find(value => value >= target) || 60;
-      const first = Math.ceil(this.viewStart / step) * step;
+      const step = this.tickStep;
 
       ctx.font = `10px ${theme.font}`;
       ctx.textBaseline = "middle";
-      ctx.fillStyle = theme.muted2;
-      for (let value = first; value < this.viewStart + this.viewSpan; value += step) {
+      ctx.fillStyle = theme.muted;
+      for (let index = Math.ceil(this.viewStart / step); index * step < this.viewStart + this.viewSpan; index++) {
+        const value = index * step;
         const x = this.timeToX(value);
         ctx.fillRect(Math.round(x) + .5, LANES.ruler - 6, 1, 6);
         ctx.fillText(formatTick(value), Math.round(x) + 4, LANES.ruler / 2 - 1);
@@ -532,7 +557,7 @@
       if (analysis && analysis.peaks && analysis.peaks.length) {
         const rate = analysis.peaksPerSecond || 60;
         const peaks = analysis.peaks;
-        ctx.fillStyle = theme.borderSoft;
+        ctx.fillStyle = `${theme.audio}49`;
         ctx.beginPath();
         for (let x = 0; x < this.width; x += 1) {
           const t0 = this.xToTime(x);
@@ -581,7 +606,7 @@
         ctx.font = `11px ${theme.font}`;
         ctx.textBaseline = "middle";
         ctx.fillText(
-          state.audioLoaded ? "Analyze the audio to display its waveform" : "Load a song to use the timeline",
+          window.t(state.audioLoaded ? "Analyze the audio to display its waveform" : "Load a song to use the timeline"),
           12, middle
         );
       }
@@ -589,7 +614,7 @@
 
     drawPhrases(ctx, theme, tops, state, playhead) {
       const top = tops.phrase;
-      ctx.fillStyle = theme.panel;
+      ctx.fillStyle = theme.lyricsRow;
       ctx.fillRect(0, top, this.width, LANES.phrase);
 
       ctx.font = `600 11px ${theme.font}`;
@@ -603,10 +628,10 @@
         const selected = cue.id === state.selectedCueId;
         const live = playhead >= cue.start && playhead < cue.end;
 
-        ctx.fillStyle = selected ? `${theme.accent}3a` : live ? `${theme.accent2}2e` : theme.panel3;
+        ctx.fillStyle = `${theme.lyrics}${selected ? "53" : live ? "3b" : "22"}`;
         this.roundRect(ctx, x1, top + 3, width, LANES.phrase - 6, 5);
         ctx.fill();
-        ctx.strokeStyle = selected ? theme.accent : live ? theme.accent2 : theme.border;
+        ctx.strokeStyle = selected || live ? theme.lyrics : `${theme.lyrics}66`;
         ctx.lineWidth = selected ? 1.6 : 1;
         ctx.stroke();
 
@@ -625,7 +650,7 @@
 
     drawWords(ctx, theme, tops, state, playhead) {
       const top = tops.word;
-      ctx.fillStyle = theme.panel;
+      ctx.fillStyle = theme.wordRow;
       ctx.fillRect(0, top, this.width, LANES.word);
 
       const cue = state.cues.find(item => item.id === state.selectedCueId);
@@ -633,7 +658,7 @@
         ctx.fillStyle = theme.muted2;
         ctx.font = `11px ${theme.font}`;
         ctx.textBaseline = "middle";
-        ctx.fillText("Select a phrase to edit individual words", 12, top + LANES.word / 2);
+        ctx.fillText(window.t("Select a phrase to edit individual words"), 12, top + LANES.word / 2);
         return;
       }
 
@@ -649,12 +674,14 @@
         const width = Math.max(3, x2 - x1);
         const live = playhead >= word.start && playhead < word.end;
 
-        ctx.fillStyle = live ? `${theme.accent}55` : derived ? `${theme.warning}1e` : `${theme.accent2}26`;
+        ctx.fillStyle = `${theme.lyrics}${live ? "63" : derived ? "1a" : "2b"}`;
         this.roundRect(ctx, x1, top + 4, width, LANES.word - 9, 4);
         ctx.fill();
-        ctx.strokeStyle = live ? theme.accent : derived ? `${theme.warning}88` : theme.border;
+        ctx.strokeStyle = live ? theme.lyrics : `${theme.lyrics}${derived ? "68" : "90"}`;
+        ctx.setLineDash(derived && !live ? [3, 2] : []);
         ctx.lineWidth = live ? 1.6 : 1;
         ctx.stroke();
+        ctx.setLineDash([]);
 
         if (width > 18) {
           ctx.save();

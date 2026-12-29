@@ -351,6 +351,7 @@ function makeSky(theme) {
     new THREE.SphereGeometry(400, 24, 16),
     new THREE.MeshBasicMaterial({ map: makeBackdrop(theme), side: THREE.BackSide, depthWrite: false, fog: false })
   );
+  dome.renderOrder=-1000;
   group.add(dome);
 
   const random = rng(9001);
@@ -371,11 +372,11 @@ function makeSky(theme) {
   );
   group.add(stars);
 
-  const moon = glowSprite(theme.moon, 120);
+  const moon = glowSprite(theme.moon, 87);
   moon.position.set(-160, 120, -350);
   group.add(moon);
   const disc = new THREE.Mesh(
-    new THREE.CircleGeometry(26, 32),
+    new THREE.CircleGeometry(11, 48),
     new THREE.MeshBasicMaterial({ color: theme.moon, depthWrite: false, fog: false })
   );
   disc.position.copy(moon.position);
@@ -384,19 +385,31 @@ function makeSky(theme) {
   return group;
 }
 
-/** Distant ridge silhouettes, three parallax bands of extruded noise. */
-function makeRidges(theme) {
+/** Site-specific landmarks recede into three repeating atmospheric planes. */
+function makeRidges(theme, kit) {
   const group = new THREE.Group();
   for (let layer = 0; layer < 3; layer += 1) {
     const points = [];
-    const span = 900;
-    const steps = 240;
-    const amp = 20 + layer * 19;
+    const span = 576, steps = 384;
+    const buildings=rng(8701+layer*193);
+    const roofs=Array.from({length:64},()=>6+Math.pow(buildings(),2.8)*53);
+    const amp = 14 + layer * 11;
     for (let i = 0; i <= steps; i += 1) {
       const x = -span / 2 + (i / steps) * span;
-      const h = .52 + .25 * Math.sin(x * .022 + layer * 2)
-        + .14 * Math.sin(x * .041 + layer) + .07 * Math.sin(x * .091);
-      points.push(new THREE.Vector2(x, h * amp));
+      const phase=i/steps*Math.PI*2;
+      const hills=.57+.21*Math.sin(phase*2+layer*2)+.16*Math.sin(phase*5+layer);
+      let h=hills*amp;
+      if(kit==='japan'){
+        const summit=Math.max(0,1-Math.abs(Math.atan2(Math.sin(phase-3.85),Math.cos(phase-3.85)))*1.33);
+        h+=layer===2?Math.pow(Math.min(summit,.94),1.72)*40+summit*Math.sin(phase*28)*1.25:Math.sin(phase*9+layer)*2;
+      }else if(kit==='china'){
+        h+=Math.pow(Math.max(0,.63*Math.sin(phase*11+layer)+.37*Math.sin(phase*17+2*layer)),.65)*amp;
+      }else if(kit==='usa'){
+        const lot=Math.floor(i/6)%roofs.length, offset=i%6;
+        h=roofs[lot]+(offset===3||offset===4?roofs[lot]*.1:0);
+        if(i>0&&offset===0)points.push(new THREE.Vector2(x,points[points.length-1].y));
+      }else h+=Math.sin(phase*3+layer)*5;
+      points.push(new THREE.Vector2(x, h));
     }
     const shape = new THREE.Shape();
     shape.moveTo(points[0].x, -60);
@@ -404,13 +417,17 @@ function makeRidges(theme) {
     shape.lineTo(points[points.length - 1].x, -60);
     shape.closePath();
     const colour = new THREE.Color(theme.ridge).lerp(new THREE.Color(theme.fog), layer * 0.3);
-    const mesh = new THREE.Mesh(
-      new THREE.ShapeGeometry(shape),
-      new THREE.MeshBasicMaterial({ color: colour, depthWrite: false, fog: true })
-    );
-    mesh.userData.parallax = 0.03 - layer * 0.009;
-    mesh.userData.depth = layer * 70;
-    group.add(mesh);
+    const geometry=new THREE.ShapeGeometry(shape);
+    const material=new THREE.MeshBasicMaterial({color:colour,depthWrite:false,fog:true});
+    const band=new THREE.Group();
+    for(let tile=-1;tile<=1;tile++){
+      const mesh=new THREE.Mesh(geometry,material);
+      mesh.position.x=tile*span;mesh.renderOrder=-300-layer;band.add(mesh);
+    }
+    band.userData.parallax=.12-layer*.039;
+    band.userData.depth=layer*23;
+    band.userData.span=span;
+    group.add(band);
   }
   return group;
 }
@@ -422,15 +439,17 @@ const ARRIVALS = ["depth", "left", "right", "top", "depth", "spin"];
 const textureCache = new Map();
 
 /** Render one word to a canvas and keep it around; words repeat constantly. */
-function wordTexture(text, style) {
-  const key = `${text}|${style.font}|${style.color}|${style.accent}|${style.stroke}|${style.strokeWidth}`;
+function wordTexture(text, style, effect = "") {
+  const key = JSON.stringify([text, style.font, style.color, style.accent, style.stroke,
+    style.strokeWidth, effect, effect === "shadow" ? style.shadow : 0]);
   const cached = textureCache.get(key);
   if (cached) return cached;
 
   const size = 128;
   const probe = document.createElement("canvas").getContext("2d");
   probe.font = `900 ${size}px ${style.font}`;
-  const width = Math.ceil(probe.measureText(text).width);
+  const metrics = probe.measureText(text);
+  const width = Math.ceil(Math.max(metrics.width, metrics.actualBoundingBoxLeft + metrics.actualBoundingBoxRight));
   const pad = Math.ceil(size * 0.34);
 
   const canvas = document.createElement("canvas");
@@ -443,19 +462,25 @@ function wordTexture(text, style) {
   const cx = canvas.width / 2;
   const cy = canvas.height / 2;
 
-  ctx.shadowColor = "rgba(0,0,0,.85)";
-  ctx.shadowBlur = size * 0.22;
-  ctx.shadowOffsetY = size * 0.05;
-  if (style.strokeWidth > 0) {
-    ctx.lineWidth = style.strokeWidth * (size / 100);
-    ctx.strokeStyle = style.stroke;
-    ctx.lineJoin = "round";
-    ctx.strokeText(text, cx, cy);
+  if (effect) {
+    const shadow = effect === "shadow";
+    const strength = clamp(Number(style.shadow) || 0, 0, 24) / 24;
+    // Draw the source beyond the texture, leaving only its blurred silhouette.
+    ctx.shadowColor = shadow ? "rgba(0,0,0,.85)" : style.accent;
+    ctx.shadowBlur = shadow ? 6 + strength * 33 : size * .29;
+    ctx.shadowOffsetX = canvas.width;
+    ctx.shadowOffsetY = shadow ? strength * 18 : 0;
+    ctx.fillText(text, cx - canvas.width, cy);
+  } else {
+    if (style.strokeWidth > 0) {
+      ctx.lineWidth = style.strokeWidth * (size / 100);
+      ctx.strokeStyle = style.stroke;
+      ctx.lineJoin = "round";
+      ctx.strokeText(text, cx, cy);
+    }
+    ctx.fillStyle = style.color;
+    ctx.fillText(text, cx, cy);
   }
-  ctx.shadowBlur = 0;
-  ctx.shadowOffsetY = 0;
-  ctx.fillStyle = style.color;
-  ctx.fillText(text, cx, cy);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -468,6 +493,31 @@ function wordTexture(text, style) {
 /** Same word, drawn in the accent colour, for the sung state. */
 function accentStyle(style) {
   return { ...style, color: style.accent };
+}
+
+function lyricFaceMaterial(material, accent, inkPadding) {
+  const fill = {value:0}, alpha = {value:1};
+  material.userData.fill = fill;
+  material.userData.fillAlpha = alpha;
+  material.onBeforeCompile = shader => {
+    const surface = material.userData.surface;
+    Object.assign(shader.uniforms, {
+      lyricAccent:{value:accent}, lyricFill:fill, lyricAlpha:alpha, inkPad:{value:inkPadding}
+    }, surface || {});
+    shader.fragmentShader = `
+      uniform sampler2D lyricAccent;
+      uniform float lyricFill, lyricAlpha, inkPad;
+      ${surface ? "uniform float fxTime, fxPower, fxPattern; uniform vec3 fxTint;" + window.VFCreativeText.surfaceShader : ""}
+    ` + shader.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+      float x = (vMapUv.x - inkPad) / max(.001, 1.0 - 2.0 * inkPad);
+      float feather = max(.001, fwidth(x));
+      float wipe = lyricFill <= 0.0 ? 0.0 : lyricFill >= 1.0 ? 1.0 :
+        1.0 - smoothstep(lyricFill-feather, lyricFill+feather, x);
+      diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(lyricAccent,vMapUv).rgb, wipe * lyricAlpha);
+      ${surface ? "diffuseColor.rgb = letterFinish(diffuseColor.rgb,vec2(vMapUv.x,1.0-vMapUv.y),fxTint,fxTime,fxPower,int(fxPattern));" : ""}
+    `);
+  };
+  material.customProgramCacheKey = () => material.userData.surface ? "lyric-face-surface" : "lyric-face-wipe";
 }
 
 function hashKey(value) {
@@ -494,12 +544,25 @@ function buildWordSlab(text, style, unit) {
   const step = 0.032;
   const width = front.aspect * 0.68;
 
+  for (const effect of ["shadow", "glow"]) {
+    if (effect === "shadow" && !(style.shadow > 0)) continue;
+    const material = new THREE.MeshBasicMaterial({
+      map: wordTexture(text, style, effect).texture, transparent: true,
+      depthWrite: false, fog: true, toneMapped: false, side: THREE.DoubleSide
+    });
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, 1), material);
+    plane.renderOrder = effect === "shadow" ? 9.7 : 9.8;
+    plane.userData.effect = effect;
+    group.add(plane);
+  }
   for (let i = layers - 1; i >= 0; i -= 1) {
     const isFace = i === 0;
-    const shade = isFace ? 1 : 0.30 - (i / layers) * 0.22;
+    // Narrow front bevel catches light; the back rim separates dark extrusions.
+    const depth = i / (layers - 1);
+    const shade = .13 + .36 * Math.exp(-depth * 6) + .12 * depth ** 3;
     const material = new THREE.MeshBasicMaterial({
       map: front.texture,
-      color: isFace ? 0xffffff : new THREE.Color(shade * 1.15, shade * 0.55, shade * 0.85),
+      color: isFace ? 0xffffff : new THREE.Color(shade * .87, shade * .91, shade),
       transparent: true,
       depthWrite: false,
       depthTest: true,
@@ -507,6 +570,7 @@ function buildWordSlab(text, style, unit) {
       toneMapped: false,
       side: THREE.DoubleSide
     });
+    if (isFace) lyricFaceMaterial(material,accent.texture,44/front.texture.image.width);
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, 1), material);
     plane.position.z = -i * step;
     plane.userData = {
@@ -519,6 +583,39 @@ function buildWordSlab(text, style, unit) {
     group.add(plane);
   }
   return group;
+}
+
+function buildCreativeWord(text, style, unit) {
+  const group = new THREE.Group();
+  const config = style.creative;
+  const uniforms = {
+    fxPower:{value:0}, fxTime:{value:0}, fxTint:{value:new THREE.Color(config.color)},
+    fxPattern:{value:["solid","chrome","scan","noise","strobe"].indexOf(config.surface)}
+  };
+  group.userData.fx = uniforms;
+  const separate = /^[\x20-\x7e]+$/.test(text) && config.motion !== "none";
+  const glyphs = separate ? window.VFCreative.letters(text) : [text];
+  const probe = document.createElement("canvas").getContext("2d");
+  probe.font = `900 128px ${style.font}`;
+  const total = probe.measureText(text).width;
+  let x = -total/2;
+  for (const glyph of glyphs) {
+    const width = probe.measureText(glyph).width, slab = buildWordSlab(glyph, style, unit);
+    slab.userData.home = separate ? (x+width/2)*.68/(192+44) : 0;
+    group.add(slab);
+    slab.userData.start = separate && total > 0 ? (x+total/2)/total : 0;
+    slab.userData.span = separate && total > 0 ? width/total : 1;
+    for (const plane of slab.children) if (plane.userData.face) plane.material.userData.surface = uniforms;
+    x += width;
+  }
+  return group;
+}
+
+function releaseCreativeWord(mesh) {
+  mesh.traverse(layer => {
+    layer.geometry?.dispose();
+    layer.material?.dispose();
+  });
 }
 
 
@@ -724,7 +821,7 @@ class Odyssey {
 
     this.sky = makeSky(theme);
     scene.add(this.sky);
-    this.ridges = makeRidges(theme);
+    this.ridges = makeRidges(theme,kitName);
     scene.add(this.ridges);
 
     this.ambientLight = new THREE.AmbientLight(theme.cool, 0.55);
@@ -841,9 +938,11 @@ class Odyssey {
 
     this.sky.position.copy(this.camera.position);
     for (const ridge of this.ridges.children) {
-      ridge.position.x = camX - travel * ridge.userData.parallax;
-      ridge.position.y = 8;
-      ridge.position.z = this.camera.position.z - 240 - ridge.userData.depth;
+      const pan=direction==='left'?-travel:direction==='right'?travel:camX;
+      const span=ridge.userData.span;
+      ridge.position.x=camX+((pan*ridge.userData.parallax)%span+span*1.5)%span-span*.5;
+      ridge.position.y = -4;
+      ridge.position.z = this.camera.position.z - 166 - ridge.userData.depth;
     }
     this.ground.position.z = this.camera.position.z;
     this.travelLight.position.set(camX, 6, this.camera.position.z - 16);
@@ -899,7 +998,7 @@ class Odyssey {
       travelLight: this.travelLight, t, state: environment
     });
     updateWorld(THREE, this.world, { t, travel, direction, cameraZ: this.camera.position.z,
-      seed, artStyle, density, secondaryMotion, motionAmount, kitName: this.kit });
+      seed, artStyle, density, secondaryMotion, motionAmount, environment });
     if (this.landmarkStyle !== artStyle) {
       this.landmarkStyle = artStyle;
       const materials = new Set();
@@ -932,7 +1031,7 @@ class Odyssey {
     this.expeditions.group.position.copy(this.world.group.position);
     this.expeditions.group.rotation.copy(this.world.group.rotation);
     const underground=direction==='down'||direction==='dive';
-    this.sky.visible=!underground;this.ridges.visible=!vertical && this.kit !== 'usa';
+    this.sky.visible=!underground;this.ridges.visible=!vertical;
     if(underground){
       this.scene.background.set(0x09131c);this.scene.fog.color.set(0x09131c);
       this.scene.fog.near=30;this.scene.fog.far=190;
@@ -1103,6 +1202,7 @@ class Odyssey {
     for (const [key, mesh] of [...this.textMeshes]) {
       if (!wanted.has(key)) {
         this.textLayer.remove(mesh);
+        releaseCreativeWord(mesh);
         this.textMeshes.delete(key);
       }
     }
@@ -1130,17 +1230,19 @@ class Odyssey {
         let mesh = this.textMeshes.get(entry.key);
         const meshSignature = [
           entry.text, style.font, style.color, style.accent, style.stroke,
-          style.strokeWidth, layout.unit.toFixed(5)
+          style.strokeWidth, style.shadow, layout.unit.toFixed(5),
+          style.creative?.enabled ? [style.creative.color,style.creative.surface,style.creative.motion].join(":") : ""
         ].join("|");
         if (mesh && mesh.userData.signature !== meshSignature) {
           this.textLayer.remove(mesh);
+          releaseCreativeWord(mesh);
           this.textMeshes.delete(entry.key);
           mesh = null;
         }
         if (!mesh) {
           if (meshBudget <= 0) continue;
           meshBudget -= 1;
-          mesh = buildWordSlab(entry.text, style, layout.unit);
+          mesh = style.creative?.enabled ? buildCreativeWord(entry.text, style, layout.unit) : buildWordSlab(entry.text, style, layout.unit);
           mesh.userData.signature = meshSignature;
           this.textLayer.add(mesh);
           this.textMeshes.set(entry.key, mesh);
@@ -1151,7 +1253,8 @@ class Odyssey {
 
         const hash = hashKey(entry.key);
         const person = layout.person;
-        const flight = clamp(entry.arrive);
+        const flight = person.arrival === "spiral" || person.arrival === "scatter"
+          ? clamp(entry.arrive) : clamp((t - entry.wordStart + .12) / .4);
         const eased = 1 - Math.pow(1 - flight, 3);
         const back = 1 - eased;
 
@@ -1165,6 +1268,7 @@ class Odyssey {
         let z = boardZ + slot.z;
         let yaw = 0;
         let pitch = 0;
+        let roll = 0;
         let scaleBoost = 1;
 
         // Each personality arrives its own way. Previously every preset used
@@ -1172,33 +1276,49 @@ class Odyssey {
         // nothing you could see.
         const depth = 44 * person.farBoost;
         if (person.arrival === "spiral") {
-          const p=clamp((t-entry.wordStart)/.55), radius=(1-p)*12, angle=(1-p)*Math.PI*4;
-          x += Math.cos(angle)*radius; y += Math.sin(angle)*radius; z -= (1-p)*45;
-          scaleBoost = .4+.6*p; yaw = Math.sin(angle)*.2;
+          const duration = Math.min(.45,Math.max(.065,(entry.wordEnd-entry.wordStart)*.58));
+          const remaining = (1-clamp((t-entry.wordStart)/duration))**3;
+          const angle = remaining*Math.PI*2.7 + (entry.wordIndex%2)*Math.PI;
+          const radius = remaining*Math.min(9,layout.unit*2.2);
+          x += Math.cos(angle)*radius; y += Math.sin(angle)*radius*.72; z -= remaining*depth*.72;
+          scaleBoost = 1-.40*remaining; yaw = Math.sin(angle)*remaining*.32;
         } else if (person.arrival === "scatter") {
           const phase=(entry.wordIndex+1)*2.399963+cue.start*.17;
-          const other=entry.state.role !== "active";
-          if (other) { x += Math.cos(phase)*17; y += Math.sin(phase)*8; z -= 10+(entry.wordIndex%4)*9; scaleBoost=.4; }
-          else { x=Number(style.offset3DX)||0; y=groundClearance+layout.blockHalf+Number(style.offset3DY||0); z=boardZ; }
+          const before = 1-clamp((t-entry.wordStart)/Math.min(.16,Math.max(.055,(entry.wordEnd-entry.wordStart)*.35)));
+          const after = clamp((t-entry.wordEnd)/.24);
+          const spread = Math.max(before**3,after*after*(3-2*after));
+          x = (Number(style.offset3DX)||0) + Math.cos(phase)*layout.unit*3.8*spread;
+          y = groundClearance+layout.blockHalf+(Number(style.offset3DY)||0) + Math.sin(phase)*layout.unit*2.0*spread;
+          z = boardZ - (10+(entry.wordIndex%4)*9)*spread;
+          scaleBoost = 1-.6*spread;
         } else if (person.arrival === "punch") {
-          z -= back * depth;
-          scaleBoost = 1 + person.overshoot * back;
-          yaw = clampAngle(((hash >> 8) % 100 / 100 - 0.5) * 0.5 * back, 0.3);
+          if (layout.person === PERSONALITY["bold-stack"]) {
+            // Stacked panels hinge open from alternating sides.
+            const direction = entry.wordIndex % 2 ? -1 : 1;
+            x += direction * back * 9;
+            yaw = direction * back * Math.PI * .48;
+          } else {
+            z -= back * depth;
+            scaleBoost = 1 + person.overshoot * back;
+            yaw = clampAngle(((hash >> 8) % 100 / 100 - 0.5) * 0.5 * back, 0.3);
+          }
         } else if (person.arrival === "drift") {
-          z -= back * depth;
-          x += (((hash >> 4) % 2) ? 1 : -1) * back * 14;
-          yaw = clampAngle(back * person.spin * 4, 0.3);
+          const direction = ((hash >> 4) % 2) ? 1 : -1;
+          x += direction * back * Math.min(18, layout.unit * 3.2);
+          y += Math.sin(Math.PI * eased) * layout.unit * .65;
+          roll = direction * back * .13;
         } else if (person.arrival === "charge") {
-          z -= back * depth * 1.5;
-          scaleBoost = 1 + person.overshoot * back;
+          // Hero pivots upright from the floor underneath the camera.
+          y -= back * layout.unit * 1.2;
+          pitch = back * Math.PI * .45;
         } else if (person.arrival === "fall") {
-          y += back * layout.unit * 3.2 * steady;
-          z -= back * depth * 0.55;
-          pitch = clampAngle(back * 0.34, 0.14);
+          y += back * layout.unit * 4.5;
+          pitch = -back * .22;
         } else if (person.arrival === "present") {
-          z -= back * 4;
+          // Karaoke stays planted while the active colour travels.
         } else {
-          z -= back * depth * 0.4;
+          // A shallow rise keeps cinematic titles in the same depth plane.
+          y -= back * layout.unit * .38;
         }
 
         mesh.visible = true;
@@ -1206,7 +1326,7 @@ class Odyssey {
         const anchorY = groundClearance + layout.blockHalf + (Number(style.offset3DY) || 0);
         point.set(x - anchorX, y - anchorY, z - boardZ).applyQuaternion(orientation);
         mesh.position.set(anchorX + point.x, anchorY + point.y, boardZ + point.z);
-        localRotation.setFromEuler(euler.set(pitch, yaw, 0));
+        localRotation.setFromEuler(euler.set(pitch, yaw, roll));
         mesh.quaternion.copy(orientation).multiply(localRotation);
         mesh.scale.setScalar(layout.unit * steady * scaleBoost);
 
@@ -1220,12 +1340,30 @@ class Odyssey {
         // flight now only moves the word, and the engine alone decides when it
         // is visible.
         const opacity = clamp(entry.state.opacity) * near;
-        for (const layer of mesh.children) {
+        let planes = mesh.children;
+        if (mesh.userData.fx) {
+          const fx = mesh.userData.fx, config = style.creative;
+          fx.fxTime.value = t*config.speed;
+          fx.fxPower.value = config.intensity*world.creativeSignal;
+          for (const [index, letter] of mesh.children.entries()) {
+            const [dx,dy,dz,roll] = window.VFCreative.motion(config,entry.wordIndex*29+index,t,world.creativeSignal);
+            letter.position.set(letter.userData.home+dx*.32,dy*.32,dz*.32);
+            letter.rotation.z=roll;
+          }
+          planes = mesh.children.flatMap(letter => letter.children);
+        }
+        for (const layer of planes) {
+          if (layer.userData.effect) {
+            const strength = layer.userData.effect === "glow" ? entry.state.glow : Math.min(1, style.shadow / 12);
+            layer.material.opacity = opacity * (strength || 0);
+            layer.visible = layer.material.opacity > .004;
+            continue;
+          }
           layer.material.opacity = opacity * layer.userData.alpha;
-          const map = entry.state.fill > 0.5 ? layer.userData.accentMap : layer.userData.baseMap;
-          if (layer.userData.face && layer.material.map !== map) {
-            layer.material.map = map;
-            layer.material.needsUpdate = true;
+          if (layer.userData.face) {
+            const {start=0,span=1} = layer.parent.userData;
+            layer.material.userData.fill.value = clamp((entry.state.fill-start)/Math.max(span,.001));
+            layer.material.userData.fillAlpha.value = entry.state.fillAlpha;
           }
         }
       }
@@ -1265,7 +1403,30 @@ class Odyssey {
   }
 
   render() {
-    if (this.scene) this.renderer.render(this.scene, this.camera);
+    if (!this.scene) return;
+    const split = this.kit !== "__text__" && this.textLayer.parent === this.scene &&
+      window.VFCreative?.activeBackground(project) && project.background.textSpace === "scene";
+    if (!split) { this.renderer.render(this.scene, this.camera); return; }
+    this.worldPlate ||= document.createElement("canvas");
+    const plate = this.worldPlate;
+    if (plate.width !== this.canvas.width || plate.height !== this.canvas.height) {
+      plate.width = this.canvas.width; plate.height = this.canvas.height;
+    }
+    const ctx = plate.getContext("2d");
+    this.textLayer.visible = false;
+    this.renderer.render(this.scene, this.camera);
+    ctx.clearRect(0,0,plate.width,plate.height);
+    ctx.drawImage(this.canvas,0,0);
+    this.textLayer.visible = true;
+    const visible = this.scene.children.filter(node => node !== this.textLayer && !node.isLight && node.visible);
+    const background = this.scene.background;
+    for (const node of visible) node.visible = false;
+    this.scene.background = null;
+    try { this.renderer.render(this.scene, this.camera); }
+    finally {
+      this.scene.background = background;
+      for (const node of visible) node.visible = true;
+    }
   }
 }
 

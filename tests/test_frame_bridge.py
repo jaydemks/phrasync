@@ -8,6 +8,21 @@ def post(url, data, origin):
     return urllib.request.urlopen(urllib.request.Request(url, data=data, headers={'Origin': origin}), timeout=3)
 
 
+def test_private_staging_and_http_can_switch_mid_export(tmp_path):
+    origin = "http://127.0.0.1:5533"
+    pixels = tmp_path / "frame"
+    pixels.write_bytes(b"A" * 16)
+    frames = []
+    with pixels.open("rb", buffering=0) as source, frame_bridge(
+        origin, 2, 2, lambda data, i: frames.append((i, bytes(data))), local_file=source
+    ) as (endpoint, state):
+        for suffix, data in [("?local", b"ready"), ("", b"B" * 16)]:
+            with post(endpoint + suffix, data, origin) as response:
+                assert response.status == 204
+        assert state["error"] is None
+    assert frames == [(0, b"A"*16), (1, b"B"*16)]
+
+
 def test_bridge_transfers_ordered_exact_frames_and_rejects_untrusted_input():
     frames = []
     origin = 'http://127.0.0.1:5526'

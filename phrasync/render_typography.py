@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -12,18 +14,6 @@ from .render_utils import clamp, hex_color, scale_for_canvas
 
 if TYPE_CHECKING:
     from .renderer import RenderContext
-
-
-def _text_mask(text: str, font, stroke_width: int = 0) -> tuple[Image.Image, tuple[int, int, int, int]]:
-    dummy = Image.new("L", (8, 8), 0)
-    draw = ImageDraw.Draw(dummy)
-    bbox = draw.textbbox((0, 0), text, font=font, stroke_width=stroke_width)
-    width = max(1, bbox[2] - bbox[0])
-    height = max(1, bbox[3] - bbox[1])
-    mask = Image.new("L", (width, height), 0)
-    mask_draw = ImageDraw.Draw(mask)
-    mask_draw.text((-bbox[0], -bbox[1]), text, font=font, fill=255, stroke_width=0)
-    return mask, bbox
 
 
 def _cue_at(cues: list[dict[str, Any]], time_seconds: float) -> dict[str, Any] | None:
@@ -51,6 +41,18 @@ def _motion_strength(style: dict[str, Any]) -> float:
         return 1.0
 
 
+@dataclass(slots=True)
+class _GlyphPaint:
+    foundation: Image.Image
+    coverage: Image.Image
+    text_w: int
+    text_h: int
+    pad: int
+    glyph: tuple[int, int, int, int] | None
+    base: Image.Image | None = None
+    filled: Image.Image | None = None
+
+
 def _word_image(
     token: str,
     font,
@@ -63,61 +65,105 @@ def _word_image(
     fill: float,
     fill_alpha: float,
     glow: float,
+    cache: dict | None = None,
 ) -> tuple[Image.Image, int, int, tuple[int, int]]:
     """Draw one word: shadow, stroked base text, clipped gradient fill, glow."""
-    dummy = Image.new("L", (8, 8))
-    measure = ImageDraw.Draw(dummy)
+    if glow <= .02:
+        # Padding still depends on the blur radius even below the paint threshold.
+        glow = 0 if font.size * .51 * glow <= 3 * shadow * 1.05 + shadow else glow
+    key = (token, font, base_color, accent_top, accent_bottom, stroke_color, stroke, shadow, glow)
+    prepared = cache.get(key) if cache is not None else None
+    if prepared is None:
+        prepared = _prepare_word(token, font, accent_top, stroke_color, stroke, shadow, glow)
+        if cache is not None:
+            # Budget the actual raster area, including alpha and coverage.
+            size = prepared.foundation.width * prepared.foundation.height * 13
+            budget = 32 * 1024 * 1024
+            if size <= budget:
+                used = cache.get("bytes", 0)
+                if used + size > budget or len(cache) > 96:
+                    cache.clear()
+                    used = 0
+                cache[key] = prepared
+                cache["bytes"] = used + size
+    foundation, core, glyph = prepared.foundation, prepared.coverage, prepared.glyph
+    if not glyph or fill <= .002 or fill_alpha <= .004:
+        if prepared.base is None:
+            prepared.base = _paint_face(foundation, core, glyph, base_color, accent_top, accent_bottom, 0, 0)
+        image = prepared.base.copy()
+    elif fill_alpha >= 1:
+        # The wipe reveals the same vertical gradient at every horizontal
+        # position. Copying rendered columns preserves the original edge alpha.
+        left, top, right, bottom = glyph
+        boundary = left + max(1, round((right - left) * clamp(fill)))
+        if prepared.filled is None:
+            prepared.filled = _paint_face(foundation, core, glyph, base_color, accent_top, accent_bottom, 1, 1)
+        if boundary >= right:
+            image = prepared.filled.copy()
+        else:
+            if prepared.base is None:
+                prepared.base = _paint_face(foundation, core, glyph, base_color, accent_top, accent_bottom, 0, 0)
+            image = prepared.base.copy()
+            image.paste(prepared.filled.crop((left, top, boundary, bottom)), (left, top))
+    else:
+        image = _paint_face(foundation, core, glyph, base_color, accent_top, accent_bottom, fill, fill_alpha)
+    return image, prepared.text_w, prepared.text_h, (prepared.pad, prepared.pad)
+
+
+def _paint_face(foundation, core, glyph, base_color, accent_top, accent_bottom, fill, fill_alpha):
+    layer = foundation.copy()
+    face = Image.new("RGB", layer.size, base_color)
+    if glyph and fill > 0.002 and fill_alpha > 0.004:
+        left, top, right, bottom = glyph
+        width = max(1, round((right - left) * clamp(fill)))
+        blend = clamp(fill_alpha)
+        rows = np.linspace(accent_top, accent_bottom, bottom - top)
+        colors = np.rint(np.asarray(base_color) * (1 - blend) + rows * blend).astype(np.uint8)
+        gradient = Image.fromarray(colors[:, None, :]).resize((width, bottom - top))
+        face.paste(gradient, (left, top))
+    face.putalpha(core)
+    layer.alpha_composite(face)
+    return layer
+
+
+def _prepare_word(token, font, accent_top, stroke_color, stroke, shadow, glow):
+    measure = ImageDraw.Draw(Image.new("L", (8, 8)))
     bbox = measure.textbbox((0, 0), token, font=font, stroke_width=stroke)
     text_w = max(1, bbox[2] - bbox[0])
     text_h = max(1, bbox[3] - bbox[1])
-    glow_pad = int(font.size * 0.42 * glow) if glow > 0.01 else 0
-    pad = stroke * 2 + shadow * 2 + glow_pad + 6
+    glow_blur = font.size * 0.17 * glow
+    shadow_blur = shadow * 1.05
+    pad = stroke + int(max(3 * glow_blur, 3 * shadow_blur + shadow)) + 6
 
     layer = Image.new("RGBA", (text_w + pad * 2, text_h + pad * 2), (0, 0, 0, 0))
     origin = (pad - bbox[0], pad - bbox[1])
 
+    silhouette = Image.new("L", layer.size)
+    ImageDraw.Draw(silhouette).text(origin, token, font=font, fill=255, stroke_width=stroke)
+    core = Image.new("L", layer.size)
+    ImageDraw.Draw(core).text(origin, token, font=font, fill=255)
+
+    def composite_color(color, mask):
+        painted = Image.new("RGBA", layer.size, color)
+        painted.putalpha(mask)
+        layer.alpha_composite(painted)
+
     if shadow > 0:
-        shadow_layer = Image.new("RGBA", layer.size, (0, 0, 0, 0))
-        ImageDraw.Draw(shadow_layer).text(
-            (origin[0] + shadow, origin[1] + int(shadow * 1.15)),
-            token, font=font, fill=(0, 0, 0, 205),
-            stroke_width=stroke, stroke_fill=(0, 0, 0, 185),
-        )
-        layer.alpha_composite(shadow_layer.filter(ImageFilter.GaussianBlur(max(1, shadow))))
+        shifted = Image.new("L", layer.size)
+        shifted.paste(silhouette, (0, round(shadow * .75)))
+        composite_color((0, 0, 0), shifted.filter(ImageFilter.GaussianBlur(shadow_blur)).point(lambda a: round(a * .72)))
+    if glow > 0.02:
+        composite_color(accent_top, silhouette.filter(ImageFilter.GaussianBlur(glow_blur)).point(lambda a: round(a * clamp(glow))))
+    if stroke:
+        composite_color(stroke_color, silhouette)
+    return _GlyphPaint(layer, core, text_w, text_h, pad, core.getbbox())
 
-    if glow > 0.01:
-        glow_layer = Image.new("RGBA", layer.size, (0, 0, 0, 0))
-        ImageDraw.Draw(glow_layer).text(
-            origin, token, font=font,
-            fill=(*accent_top, int(190 * clamp(glow))),
-            stroke_width=stroke, stroke_fill=(*accent_top, int(150 * clamp(glow))),
-        )
-        layer.alpha_composite(glow_layer.filter(ImageFilter.GaussianBlur(max(2, int(font.size * 0.09)))))
 
-    draw = ImageDraw.Draw(layer)
-    draw.text(
-        origin, token, font=font, fill=(*base_color, 255),
-        stroke_width=stroke, stroke_fill=(*stroke_color, 240),
-    )
-
-    if fill > 0.002 and fill_alpha > 0.004:
-        mask, mask_bbox = _text_mask(token, font)
-        gradient = np.zeros((mask.height, mask.width, 4), dtype=np.uint8)
-        alpha = np.asarray(mask)
-        for row in range(mask.height):
-            ratio = row / max(1, mask.height - 1)
-            gradient[row, :, :3] = [
-                int(accent_top[channel] * (1 - ratio) + accent_bottom[channel] * ratio)
-                for channel in range(3)
-            ]
-            gradient[row, :, 3] = (alpha[row] * clamp(fill_alpha)).astype(np.uint8)
-        overlay = Image.fromarray(gradient, "RGBA")
-        if fill < 0.998:
-            keep = max(1, int(overlay.width * clamp(fill)))
-            overlay = overlay.crop((0, 0, keep, overlay.height))
-        layer.alpha_composite(overlay, (pad - bbox[0] + mask_bbox[0], pad - bbox[1] + mask_bbox[1]))
-
-    return layer, text_w, text_h, (pad, pad)
+@lru_cache(maxsize=4096)
+def _token_width(token: str, font) -> float:
+    # FreeType shaping is independent of animation and expensive at UHD.
+    return font.getlength(token) if hasattr(font, "getlength") else ImageDraw.Draw(
+        Image.new("L", (1, 1))).textlength(token, font=font)
 
 
 def _render_kinetic(
@@ -130,8 +176,8 @@ def _render_kinetic(
     max_width: int,
     center_y: int,
     beat: float,
-) -> Image.Image | None:
-    layer = Image.new("RGBA", (ctx.width, ctx.height), (0, 0, 0, 0))
+) -> tuple[Image.Image, tuple[int, int]] | None:
+    sprites = []
     words = kinetic.cue_words(cue)
     if not words:
         return None
@@ -148,9 +194,6 @@ def _render_kinetic(
     line_gap = int(scale_for_canvas(float(style.get("lineGap", 0) or 0), ctx.height, ctx.width))
     stroke = max(0, int(scale_for_canvas(float(style.get("strokeWidth", 3)), ctx.height, ctx.width)))
     shadow = max(0, int(scale_for_canvas(float(style.get("shadow", 7)), ctx.height, ctx.width)))
-
-    dummy = Image.new("L", (8, 8))
-    measure = ImageDraw.Draw(dummy)
 
     # Same character budget as the browser, so both engines break lines alike.
     lines = kinetic.layout_lines(
@@ -183,7 +226,7 @@ def _render_kinetic(
     for line_index, line in enumerate(lines):
         font = font_for(line_index)
         gap = int(font.size * spec.word_gap)
-        widths = [measure.textlength(token_of(word), font=font_for_token(line_index, word)) for word in line]
+        widths = [_token_width(token_of(word), font_for_token(line_index, word)) for word in line]
         total = sum(widths) + gap * max(0, len(line) - 1)
         line_boxes.append((total, int(font.size * spec.line_height)))
 
@@ -202,7 +245,7 @@ def _render_kinetic(
         for word in line:
             token = token_of(word)
             font = font_for_token(line_index, word)
-            width = measure.textlength(token, font=font)
+            width = _token_width(token, font)
             lead = spec.layout == "stack" and line_index == 0 and len(lines) > 1
             placed.append((word, font, int(x), int(line_y + line_height * 0.5), lead))
             x += width + gap
@@ -210,7 +253,6 @@ def _render_kinetic(
             y += line_height + line_gap
 
     # ---- draw pass ---------------------------------------------------------
-    drew = False
     for word, font, word_x, word_center_y, lead in placed:
         state = kinetic.word_state(word, cue, t, spec, beat)
         fill = max(state.fill, 1.0) if lead else state.fill
@@ -226,7 +268,7 @@ def _render_kinetic(
         token = word["text"].upper() if uppercase else word["text"]
         image, text_w, text_h, pad = _word_image(
             token, font, base_color, accent, accent2, stroke_color,
-            stroke, shadow, fill, state.fill_alpha, state.glow,
+            stroke, shadow, fill, state.fill_alpha, state.glow, ctx.glyph_cache,
         )
 
         if blur > 0.05:
@@ -246,13 +288,34 @@ def _render_kinetic(
         anchor_x = word_x + text_w / 2
         dest_x = int(anchor_x - image.width / 2 + dx)
         dest_y = int(word_center_y - image.height / 2 + dy)
-        layer.alpha_composite(image, (dest_x, dest_y))
-        drew = True
-
-    return layer if drew else None
+        sprites.append((image, (dest_x, dest_y)))
+    return _composite_tiles(sprites, ctx.width, ctx.height)
 
 
-def render_text_layer(ctx: RenderContext, t: float) -> Image.Image | None:
+def _composite_tiles(sprites, width, height):
+    visible = []
+    for image, (x, y) in sprites:
+        left, top = max(x, 0), max(y, 0)
+        right, bottom = min(x + image.width, width), min(y + image.height, height)
+        if right > left and bottom > top:
+            if (left, top, right, bottom) != (x, y, x + image.width, y + image.height):
+                image = image.crop((left - x, top - y, right - x, bottom - y))
+            visible.append((image, (left, top)))
+    if not visible:
+        return None
+    if len(visible) == 1:
+        return visible[0]
+    left = min(x for _, (x, _) in visible)
+    top = min(y for _, (_, y) in visible)
+    right = max(x + image.width for image, (x, _) in visible)
+    bottom = max(y + image.height for image, (_, y) in visible)
+    tile = Image.new("RGBA", (right - left, bottom - top))
+    for image, (x, y) in visible:
+        tile.alpha_composite(image, (x - left, y - top))
+    return tile, (left, top)
+
+
+def render_text_tile(ctx: RenderContext, t: float) -> tuple[Image.Image, tuple[int, int]] | None:
     style = ctx.project.get("style") or {}
     timing = ctx.project.get("timing") or {}
     lyric_t = t - float(timing.get("offset", 0.0) or 0.0)
@@ -289,12 +352,22 @@ def render_text_layer(ctx: RenderContext, t: float) -> Image.Image | None:
             float(timing.get("beatOffset", 0) or 0),
         )
 
-    layer: Image.Image | None = None
+    layers = []
     for cue in cues:
         rendered = _render_kinetic(
             ctx, cue, lyric_t, style, spec, fonts, max_width, center_y, beat
         )
         if rendered is None:
             continue
-        layer = rendered if layer is None else Image.alpha_composite(layer, rendered)
+        layers.append(rendered)
+    return _composite_tiles(layers, ctx.width, ctx.height)
+
+
+def render_text_layer(ctx: RenderContext, t: float) -> Image.Image | None:
+    rendered = render_text_tile(ctx, t)
+    if rendered is None:
+        return None
+    image, position = rendered
+    layer = Image.new("RGBA", (ctx.width, ctx.height))
+    layer.alpha_composite(image, position)
     return layer

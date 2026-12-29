@@ -69,7 +69,11 @@ vec3 sky(vec3 ray, bool disk) {
     float density=smoothstep(.37,.66,broad*.73+detail*.27)*uClouds;
     vec3 lit=mix(vec3(1.1,.35,.036),vec3(.90,.95,1.0),uDay);
     vec3 shade=mix(vec3(.075,.065,.08),vec3(.45,.59,.72),uDay);
-    vec3 cloud=mix(shade,lit,clamp(glow*.8+detail*.55,0.0,1.0));
+    // Thin cloud edges transmit amber light near the sun; thick banks retain
+    // a cool underside. Reuse the two density octaves already evaluated.
+    float edgeLight=4.0*density*(1.0-clamp(density,0.0,1.0));
+    vec3 cloud=mix(shade,lit,clamp(glow*.61+detail*.49,0.0,1.0));
+    cloud+=mix(vec3(.48,.17,.045),vec3(.20,.22,.21),uDay)*glow*edgeLight;
     cloud=mix(cloud,vec3(.04,.065,.105)+glow*.025,uNight);
     col=mix(col,cloud,density*smoothstep(.015,.12,ray.y)*.82);
   }
@@ -127,6 +131,9 @@ void main() {
     float fresnel=.025+.975*pow(1.0-max(0.0,dot(normal,-ray)),5.0);
     vec3 depth=mix(vec3(.0015,.026,.045),vec3(.012,.16,.21),uDay);
     depth=mix(depth,vec3(.002,.010,.021),uNight);
+    float backlight=pow(max(0.0,dot(ray,uSun)),3.0)*(1.0-uNight);
+    float crestLight=smoothstep(.04,.64,wave.x)*smoothstep(.06,.4,length(wave.yz));
+    depth+=vec3(.009,.094,.084)*crestLight*(.32+.68*backlight)*exp(-distanceToWater*.008);
     vec3 reflectedSky=sky(reflection,false)*mix(.58,1.0,max(uDay,uNight));
     color=mix(depth,reflectedSky,clamp(fresnel,.04,.97));
     vec3 light=normalize(mix(uSun,uMoon,uNight));
@@ -144,7 +151,8 @@ void main() {
     color+=sunlight*glint*.58;
     // Small bright, irregular crests in foreground; no uniform white foam layer.
     float crest=smoothstep(.43,.77,wave.x)*smoothstep(.23,.57,length(wave.yz));
-    color+=mix(vec3(.12,.13,.13),vec3(.17,.27,.28),uDay)*crest*exp(-distanceToWater*.018);
+    float brokenFoam=smoothstep(-.30,.26,ripples.x+.6*ripples.y);
+    color+=mix(vec3(.16,.14,.12),vec3(.25,.33,.32),uDay)*crest*brokenFoam*exp(-distanceToWater*.018)*(1.0-.84*uNight);
     float haze=1.0-exp(-distanceToWater*.00017);
     color=mix(color,sky(normalize(vec3(ray.x,.003,ray.z)),false),haze*.7);
     float horizonBlend=smoothstep(-.002,-.0008,ray.y);

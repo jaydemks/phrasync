@@ -3,6 +3,8 @@
 Object.assign(ITALIAN, {
   "Timeline navigation":"Navigazione timeline", "Zoom out":"Riduci zoom", "Zoom in":"Aumenta zoom",
   "Timeline zoom":"Zoom timeline", "Visible timeline duration":"Durata visibile sulla timeline",
+  "Visible timeline interval":"Intervallo visibile sulla timeline",
+  "Scroll timeline horizontally":"Scorri la timeline in orizzontale",
   "Zoom out (-)":"Riduci zoom (-)", "Zoom in (+)":"Aumenta zoom (+)",
   "Fit all (Backslash / Shift+Z)":"Mostra tutto (barra inversa / Shift+Z)", "Fit selection (F)":"Inquadra selezione (F)",
   "Fit IN/OUT (Shift+R)":"Inquadra IN/OUT (Shift+R)", "Center playhead (Shift+P)":"Centra cursore (Shift+P)",
@@ -53,7 +55,14 @@ window.VFTimelineNavigation = (() => {
     const slider=document.getElementById("timelineZoom");if(!slider||!timeline)return;
     const max=timeline.duration(),min=minimum();
     slider.value=max>min?Math.max(0,Math.min(100,100*Math.log(max/timeline.viewSpan)/Math.log(max/min))):0;
-    document.getElementById("timelineSpan").textContent=`${timeline.viewSpan.toFixed(2)} s`;
+    const timecode = time => {
+      const centiseconds = Math.round(Math.max(0, time) * 100);
+      const seconds = Math.floor(centiseconds / 100);
+      const fraction = centiseconds % 100;
+      return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}${fraction ? "." + String(fraction).padStart(2, "0") : ""}`;
+    };
+    document.getElementById("timelineSpan").textContent =
+      `${timecode(timeline.viewStart)} → ${timecode(timeline.viewStart + timeline.viewSpan)}`;
   }
   function init() {
     const actions={navZoomOut:()=>zoom(1.5),navZoomIn:()=>zoom(1/1.5),navFitAll:fitAll,

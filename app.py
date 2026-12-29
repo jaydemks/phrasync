@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import ipaddress
 import json
+import multiprocessing
 import os
 import platform
 import re
@@ -42,7 +43,8 @@ from phrasync.font_utils import font_status, custom_font_catalog
 from phrasync.jobs import manager
 from phrasync.desktop_export import DesktopExportBridge
 from phrasync.folder_picker import browser_folder_picker, available as folder_picker_available, FolderPickerUnavailable, FolderPickerBusy
-from phrasync.media import ffmpeg_exe, probe_duration
+from phrasync.media import ffmpeg_exe
+from phrasync.media_edit import describe_import, trim_audio
 from phrasync.ocr import OCRUnavailable, capability_status as ocr_status, ocr_image
 from phrasync.qa import preflight_project
 from phrasync.storage import delete_asset, get_asset, get_av_asset, list_assets, store_stream, store_chunks, store_path
@@ -293,10 +295,12 @@ def select_custom_font(font_id: str) -> dict[str, Any]:
 def upload_asset(kind: str, file: UploadFile = File(...)) -> dict[str, Any]:
     try:
         asset = store_stream(kind, file.filename or "asset", file.file)
-        result = asset.public()
-        if kind in {"audio", "video"}:
-            result["duration"] = probe_duration(Path(asset.path))
-        return result
+        try:
+            return describe_import(asset)
+        except Exception:
+            if asset.extension == ".mov":
+                delete_asset(asset.id)
+            raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -315,14 +319,24 @@ async def upload_asset_stream(kind: str, request: Request, filename: str) -> dic
     try:
         content_length = request.headers.get("content-length")
         asset = await store_chunks(kind, filename, request.stream(), int(content_length) if content_length else None)
-        result = asset.public()
-        if kind in {"audio", "video"}:
-            result["duration"] = await run_in_threadpool(probe_duration, Path(asset.path))
-        return result
+        try:
+            return await run_in_threadpool(describe_import, asset)
+        except Exception:
+            if asset.extension == ".mov":
+                await run_in_threadpool(delete_asset, asset.id)
+            raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except OSError as exc:
         raise HTTPException(status_code=507, detail="Unable to save the import. Check available disk space and folder access.") from exc
+
+
+@app.post("/api/audio/trim")
+def create_audio_excerpt(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        return trim_audio(payload.get("assetId"), float(payload.get("in")), float(payload.get("out")))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/ocr")
@@ -735,4 +749,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()
     main()

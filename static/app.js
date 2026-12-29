@@ -14,6 +14,7 @@ function bindControls() {
   els.criticButton.addEventListener("click", runCritic);
   els.renderButton.addEventListener("click", openRenderDialog);
   els.audioPick.addEventListener("click", () => els.audioInput.click());
+  $("#audioTrim").onclick = () => openMediaTrim(project.audioTrim?.source || project.audio, true);
   els.audioInput.addEventListener("change", () => handleAudioFile(els.audioInput.files[0]));
   els.backgroundPick.addEventListener("click", () => els.backgroundInput.click());
   els.backgroundInput.addEventListener("change", () => handleBackgroundFile(els.backgroundInput.files[0]));
@@ -159,9 +160,7 @@ function bindControls() {
     });
   }
 
-  els.aspectSelect.addEventListener("change", () => { project.canvas.aspect = els.aspectSelect.value; setCanvasDimensions(); });
-  els.resolutionSelect.addEventListener("change", setCanvasDimensions);
-  els.fpsSelect.addEventListener("change", setCanvasDimensions);
+  bindCanvasControls();
   els.qualitySelect.addEventListener("change", () => { project.export.crf = Number(els.qualitySelect.value); scheduleSave(); });
   const updateBitrate = () => {
     const custom = els.rateControlSelect.value === "bitrate";
@@ -316,7 +315,7 @@ async function openSettings() {
   els.hfTokenReveal.textContent = "Show";
   try {
     const result = await api("/api/settings");
-    document.getElementById("aboutVersion").textContent = `${t("Version")} ${result.version || "0.5.2"}`;
+    document.getElementById("aboutVersion").textContent = `${t("Version")} ${result.version || "0.5.3"}`;
     showHfTokenStatus(result.huggingFace);
     if (!els.settingsDialog.open) els.settingsDialog.showModal();
   } catch (error) {
@@ -356,6 +355,12 @@ async function removeHfToken() {
 }
 
 function init() {
+  if (globalThis.__vfInitialExportProject && project.background.textSpace !== "scene"
+      && !VFCreative.activeText(project)) {
+    // Flat lyrics are composited by Pillow. The isolated browser only paints
+    // their background, so it does not need the interactive editor or lyric DOM.
+    return;
+  }
   initCredits();
   initI18n();
   initTheme();
@@ -366,6 +371,7 @@ function init() {
   initAtmosphereControls();
   initTextOrientation();
   initFootage();
+  initCreative();
   initEditorTools();
   applyProjectToControls();
   els.audioPlayer.volume = Number(els.volumeSlider.value);
@@ -382,6 +388,7 @@ function init() {
   els.shutdownButton.addEventListener("click", shutdownServer);
   document.addEventListener("phrasync-language-change", () => {
     applyModeUI();
+    timeline?.draw();
     checkHealth();
     if (currentTranscriptionJob) pollTranscription();
   });

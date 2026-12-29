@@ -8,7 +8,7 @@ from PIL import Image, UnidentifiedImageError
 
 
 @contextmanager
-def frame_bridge(origin, width, height, consume, *, encoded=False):
+def frame_bridge(origin, width, height, consume, *, encoded=False, local_file=None):
     token = secrets.token_urlsafe(32)
     frame_size = width * height * 4
     max_png_size = max(1024, frame_size * 2)
@@ -36,7 +36,7 @@ def frame_bridge(origin, width, height, consume, *, encoded=False):
             pass
 
         def allowed(self):
-            return self.path == '/' + token and self.headers.get('Origin') == origin
+            return (self.path == '/' + token or (local_file is not None and self.path == '/' + token + '?local')) and self.headers.get('Origin') == origin
 
         def respond(self, status, *, drain=True):
             # Drain small rejected bodies before closing, avoiding a Windows
@@ -75,14 +75,23 @@ def frame_bridge(origin, width, height, consume, *, encoded=False):
                     self.respond(400)
                     return
                 png = self.headers.get('Content-Type', '').split(';')[0].strip().lower() == 'image/png'
-                valid_size = 0 < size <= max_png_size if (png or encoded) else size == frame_size
+                local = local_file is not None and self.path.endswith('?local')
+                valid_size = size == 5 if local else (0 < size <= max_png_size if (png or encoded) else size == frame_size)
                 if not valid_size or (encoded and png):
                     self.respond(400)
                     return
                 self.connection.settimeout(30)
-                data = self.rfile.read(size)
-                if len(data) != size:
+                # The raw compositor can paint into the received buffer in place.
+                data = bytearray(size)
+                if self.rfile.readinto(data) != size:
                     raise RuntimeError('Incomplete canvas frame')
+                if local:
+                    if data != b'ready':
+                        raise ValueError('Invalid local frame notification')
+                    data = bytearray(frame_size)
+                    local_file.seek(0)
+                    if local_file.readinto(data) != frame_size:
+                        raise RuntimeError('Incomplete local canvas frame')
                 if png:
                     try:
                         with Image.open(io.BytesIO(data)) as image:

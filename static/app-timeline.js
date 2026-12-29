@@ -284,14 +284,19 @@ function setupTimeline() {
   setupExportRange();
   const scrollbar = document.getElementById("timelineScroll");
   const track = document.getElementById("timelineScrollTrack");
+  const dock = document.getElementById("timelineDock");
   let expectedScroll = 0;
   const syncScroll = (start, span) => {
     if (!timeline) return;
     const width = scrollbar.clientWidth;
-    const max = Math.max(0, timeline.duration() - span * .25, start);
+    const max = timeline.maxViewStart;
     const size = `${width * (1 + max / span)}px`;
     if (track.style.width !== size) track.style.width = size;
     expectedScroll = Math.max(0, start) / span * width;
+    scrollbar.dataset.atFit = String(max === 0);
+    dock.style.setProperty("--time-grid-step", `${timeline.tickStep / span * 100}%`);
+    const nextTick = Math.ceil(start / timeline.tickStep) * timeline.tickStep;
+    dock.style.setProperty("--time-grid-shift", `${(nextTick - start - timeline.tickStep) / span * timeline.width}px`);
     if (Math.abs(scrollbar.scrollLeft - expectedScroll) > 1) scrollbar.scrollLeft = expectedScroll;
     els.followToggle.classList.toggle("off", !timeline.follow);
     renderFootageLane();
@@ -335,6 +340,13 @@ function setupTimeline() {
     if (Math.abs(scrollbar.scrollLeft - expectedScroll) < 2) return;
     timeline.follow = false;
     timeline.setView(scrollbar.scrollLeft / Math.max(1, scrollbar.clientWidth) * timeline.viewSpan, timeline.viewSpan);
+  });
+  scrollbar.addEventListener("keydown", event => {
+    const positions = { ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity };
+    if (!Object.hasOwn(positions, event.key)) return;
+    event.preventDefault();
+    timeline.follow = false;
+    timeline.setView(timeline.viewStart + positions[event.key] * timeline.viewSpan / 12, timeline.viewSpan);
   });
 
   window.VFTimelineNavigation.init();

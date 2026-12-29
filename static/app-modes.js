@@ -11,7 +11,7 @@ const MODE_COPY = {
   },
   subtitles: {
     description: "Transcribe speech and burn readable subtitles directly into audio or video.",
-    source: "Add video or audio", hint: "MP4/WebM · up to 16 GB · long-form video",
+    source: "Add video or audio", hint: "MP4/WebM/MOV · up to 16 GB · long-form video",
     transcribe: "Generate subtitles", section: "AI subtitles",
     panel: "Subtitles", bulk: "Paste or import transcript", placeholder: "One subtitle cue per line…",
     importLabel: "Import subtitles", preview: "Add media or scrub the timeline to preview",
@@ -33,31 +33,38 @@ const PRESET_LABELS_2D = {
 const PRESET_LABELS_3D = {
   spiral:"Spiral Flight: orbit through depth", constellation:"Word Constellation: spatial word field",
   "kinetic-slam": "Monolith: solid impact",
-  "neon-flux": "Deep Neon: drifting light",
-  "focus-word": "Hero Word: single giant form",
-  cascade: "Depth Cascade: stepped layers",
+  "neon-flux": "Deep Neon · sideways glide",
+  "focus-word": "Hero Word · rises from the floor",
+  cascade: "Depth Cascade · vertical drop",
   "wipe-fill": "Spatial Wipe: live colour fill",
-  "bold-stack": "Poster Blocks: architectural stack",
-  minimal: "Cinema Depth: restrained titles"
+  "bold-stack": "Poster Blocks · hinged panels",
+  minimal: "Cinema Depth · gentle rise"
 };
 
 const PRESET_HINTS_3D = {
   "kinetic-slam": "Heavy word slabs punch forward, planted on the scene floor.",
-  "neon-flux": "Words drift laterally through depth with a restrained neon face.",
-  "focus-word": "One monumental word at a time travels through the environment.",
-  cascade: "Each line occupies its own depth plane and falls into position.",
+  "neon-flux": "Words glide sideways at a steady depth, with a soft neon glow.",
+  "focus-word": "One large word pivots upright from the floor at a time.",
+  cascade: "Words drop vertically into separate depth planes.",
   "wipe-fill": "A grounded phrase board stays calm while sung words fill in colour.",
-  "bold-stack": "Poster-like rows form a physical typographic structure.",
-  minimal: "Small cinematic type enters softly and leaves with the world."
+  "bold-stack": "Poster rows swing into place from alternating sides.",
+  minimal: "Small cinematic type rises gently into place."
 };
 
 const BROWSER_VIDEO_FILE = /\.(mp4|webm)$/i;
+Object.assign(ITALIAN, {
+  "Lyrics timeline": "Timeline testi", "Subtitles timeline": "Timeline sottotitoli",
+  "Waveform · phrases · words": "Forma d’onda · frasi · parole",
+  "Video & image tracks": "Tracce video e immagini",
+  "Drop media on a track · drag edges to trim": "Rilascia i media su una traccia · trascina i bordi per tagliare"
+});
 
 function isVideoUpload(file) {
   return file.type.startsWith("video/") || /\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(file.name);
 }
 
 async function assertBrowserPreviewableVideo(file) {
+  if (/\.mov$/i.test(file.name)) return; // Local FFmpeg validates and prepares a preview.
   if (!BROWSER_VIDEO_FILE.test(file.name)) {
     throw new Error("For reliable browser preview, convert this video to MP4 (H.264/AAC) or WebM first.");
   }
@@ -122,12 +129,13 @@ function applyModeUI() {
   els.audioName.textContent = project.audio?.name || t(copy.source);
   els.audioHint.textContent = t(copy.hint);
   els.audioInput.accept = mode === "subtitles"
-    ? "audio/*,video/mp4,video/webm,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.mp4,.webm"
+    ? "audio/*,video/mp4,video/webm,video/quicktime,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus,.mp4,.webm,.mov"
     : "audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus";
   setTranscriptionButtonState(els.transcribeButton.disabled);
   updateModelInsight();
   els.transcriptionSectionName.textContent = t(copy.section);
   els.cuePanelTitle.textContent = t(copy.panel);
+  $("#textTimelineTitle").textContent = t(mode === "subtitles" ? "Subtitles timeline" : "Lyrics timeline");
   els.bulkLyricsLabel.textContent = t(copy.bulk);
   els.bulkLyrics.placeholder = t(copy.placeholder);
   els.lyricsPickTitle.textContent = t(copy.importLabel);

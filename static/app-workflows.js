@@ -10,32 +10,33 @@ async function handleAudioFile(file) {
     const kind = video ? "video" : "audio";
     const asset = await uploadAsset(kind, file);
     if(!request.valid())return;
-    project.audioAssetId = asset.id;
-    project.audio = asset;
-    project.sourceAssetId = asset.id;
-    project.sourceKind = kind;
-    if (video) {
-      project.background.type = "video";
-      project.background.footageEnabled = false;
-      project.background.videoAsset = asset;
-      project.background.assetId = asset.id;
-      project.background.url = asset.url;
-      project.background.name = asset.name;
-    }
-    analysis = null;
-    if (asset.duration) project.duration = asset.duration;
-    if (video) { attachBackgroundAsset(asset); refreshFootageControls(); }
-    els.audioName.textContent = asset.name;
-    applyAudioPreview(); applyBackgroundPreview(); updateDurationUI(); scheduleSave();
+    project.audioTrim = null;
+    setProjectSource(asset, kind);
     const mediaLabel = video ? "Video" : (project.mode === "subtitles" ? "Audio" : "Song");
     setAssetStatus(`${mediaLabel} ready · ${asset.duration ? formatTime(asset.duration) : "loading duration"}`, "success");
     toast(`${mediaLabel} loaded.`, "success");
-    timeline?.fitAll();
-    ensureAnalysis(true);
   } catch (error) {
     setAssetStatus(error.message, "error");
     toast(error.message, "error");
+  } finally { els.audioInput.value = ""; }
+}
+
+function setProjectSource(asset, kind) {
+  project.audioAssetId = asset.id;
+  project.audio = asset;
+  project.sourceAssetId = asset.id;
+  project.sourceKind = kind;
+  analysis = null;
+  if (asset.duration) project.duration = asset.duration;
+  if (kind === "video") {
+    project.background.footageEnabled = false;
+    attachBackgroundAsset(asset);
+    refreshFootageControls();
   }
+  els.audioName.textContent = asset.name;
+  applyAudioPreview(); applyBackgroundPreview(); updateDurationUI(); scheduleSave();
+  timeline?.fitAll();
+  ensureAnalysis(true);
 }
 async function handleBackgroundFile(file) {
   if (!file || project.background.type === "dynamic") return;
@@ -161,8 +162,13 @@ function updateModelInsight() {
 }
 
 function updateTranscriptionProgress(job) {
-  setTranscriptionButtonState(true, job.phase);
   const downloading = job.phase === "model-download";
+  if (job.cancel_requested && !["cancelled", "failed", "complete"].includes(job.state)) {
+    els.transcriptionMessage.textContent = t(downloading ? "Stopping model download…" : "Stopping transcription…");
+    els.cancelTranscription.disabled = true;
+    return;
+  }
+  setTranscriptionButtonState(true, job.phase);
   const unknown = downloading && !(job.total_bytes > 0);
   const ratio = downloading ? (job.total_bytes > 0 ? job.downloaded_bytes / job.total_bytes : 0) : Number(job.progress || 0);
   const percent = Math.max(0, Math.min(downloading ? 99 : 100, Math.round(ratio * 100)));
@@ -226,8 +232,9 @@ async function pollTranscription() {
       return;
     }
     if (job.state === "cancelled") {
-      setAssetStatus("Transcription stopped. No phrases were replaced.");
-      toast("Transcription stopped.");
+      const message = t(job.phase === "model-download" ? "Model download stopped." : "Transcription stopped.");
+      setAssetStatus(message);
+      toast(message);
       finishTranscriptionControls();
       return;
     }
@@ -287,11 +294,18 @@ async function transcribeSong() {
   } finally {transcriptionStarting=false;}
 }
 
+Object.assign(ITALIAN, {
+  "Stopping model download…": "Arresto del download del modello…",
+  "Stopping transcription…": "Arresto della trascrizione…",
+  "Model download stopped.": "Download del modello interrotto.",
+  "Transcription stopped.": "Trascrizione interrotta."
+});
+
 async function stopTranscription() {
   if(transcriptionStarting&&!currentTranscriptionJob){transcriptionCancelRequested=true;els.cancelTranscription.disabled=true;return;}
   if (!currentTranscriptionJob) return;
   els.cancelTranscription.disabled = true;
-  els.transcriptionMessage.textContent = "Stopping after the current audio segment…";
+  els.transcriptionMessage.textContent = t("Stopping transcription…");
   try {
     await api(`/api/transcriptions/${currentTranscriptionJob}/cancel`, { method: "POST" });
   } catch (error) {

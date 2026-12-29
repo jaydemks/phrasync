@@ -39,13 +39,16 @@ def main():
               window.testWorld = VFSceneGL.get(document.querySelector('canvas'));
               testWorld.setSize(960, 540); testWorld.build('japan');
             })()""")
-            cases = [('cinematic', 'forward'), ('storybook', 'forward'), ('psychedelic', 'forward'),
-                     ('cinematic', 'left'), ('storybook', 'up'), ('psychedelic', 'right'),
-                     ('cinematic','down'),('storybook','down'),('psychedelic','down')]
-            sheet = Image.new('RGB', (1440, 870), '#17191e')
+            cases = [
+                ('japan', 'cinematic','forward'), ('italy','storybook','forward'), ('china','psychedelic','forward'),
+                ('usa','cinematic','left'), ('italy','storybook','up'), ('china','psychedelic','right'),
+                ('japan','cinematic','down'),('china','storybook','down'),('usa','psychedelic','down'),
+                ('usa','cinematic','forward'),('japan','storybook','left'),('italy','cinematic','bank')]
+            sheet = Image.new('RGB', (1440, 1160), '#17191e')
             draw = ImageDraw.Draw(sheet)
             report = []
-            for i, (style, direction) in enumerate(cases):
+            for i, (kit, style, direction) in enumerate(cases):
+                dev.eval(f'testWorld.build({json.dumps(kit)})')
                 opts = {'artStyle': style, 'direction': direction, 'secondaryMotion': 'sway',
                         'environment': {'daytime': 'day' if style == 'storybook' else 'sunset',
                                         'season': 'summer', 'weather': 'clear'}}
@@ -53,10 +56,14 @@ def main():
                 dev.eval(expr)
                 shot = dev.shot('#world').resize((480, 270))
                 sheet.paste(shot, ((i % 3) * 480, (i // 3) * 290))
-                draw.text(((i % 3) * 480 + 10, (i // 3) * 290 + 273), f'{style} / {direction}', fill='white')
-                before = dev.eval('testWorld.world.batches.cliffs.instanceMatrix.array.slice(0, 32).join()')
+                draw.text(((i % 3) * 480 + 10, (i // 3) * 290 + 273), f'{kit} / {style} / {direction}', fill='white')
+                batch = ('testWorld.expeditions.batches.ribs' if direction == 'down' else
+                         'testWorld.expeditions.batches.islands' if direction == 'up' else
+                         'testWorld.world.batches.facades')
+                read_matrix = f'{batch}.instanceMatrix.array.slice(0, 32).join()'
+                before = dev.eval(read_matrix)
                 dev.eval('testWorld.update(29);' + expr)
-                after = dev.eval('testWorld.world.batches.cliffs.instanceMatrix.array.slice(0, 32).join()')
+                after = dev.eval(read_matrix)
                 assert before == after, (style, direction, 'scrub changed scenery')
                 report.append(dev.eval('({drawCalls:testWorld.renderer.info.render.calls, triangles:testWorld.renderer.info.render.triangles})'))
             sheet.save(out)

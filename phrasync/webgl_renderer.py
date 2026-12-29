@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import secrets
+from concurrent.futures import ThreadPoolExecutor
 import shutil
 import socket
 import subprocess
@@ -213,6 +215,24 @@ class HardwareEncoderError(RuntimeError):
     pass
 
 
+def _local_staging_file(devtools, width, height):
+    profile = getattr(devtools, "export_profile", None)
+    if width*height < 1920*1080 or not isinstance(profile, Path):
+        return None
+    # Chromium's on-disk OPFS layout is optional. Only accept the fresh marker
+    # inside this export's private profile. Other layouts use the HTTP bridge.
+    marker = secrets.token_hex(24)
+    if not devtools.evaluate(f'VFFrameTransport.local({json.dumps(marker)})'):
+        return None
+    for candidate in (profile / "Default" / "File System").rglob("*"):
+        try:
+            if candidate.is_file() and candidate.stat().st_size == len(marker) and candidate.read_bytes() == marker.encode():
+                return candidate.open("rb", buffering=0)
+        except OSError:
+            continue
+    return None
+
+
 def _encode_canvas_stream(devtools, project, path, *, width, height, fps, frame_count,
                           envelope, progress=None, cancel_check=None, frame_transform=None, hardware=False):
     """Lossless frame transport, bounded memory, no browser codec dependency."""
@@ -222,6 +242,7 @@ def _encode_canvas_stream(devtools, project, path, *, width, height, fps, frame_
     start_time = float((project.get("exportRange") or {}).get("in", 0))
     spectrum = SpectrumSource(audio.path, fps, start_time=start_time) if audio and _needs_spectrum(project) else None
     png_reported = False
+    timings = {"compose_ms": 0.0, "transport_ms": 0.0, "readback_ms": 0.0, "text_ms": 0.0, "pipe_ms": 0.0}
     codec_args = nvenc_args(project) if hardware else ['-c:v', 'libx264',
         '-preset', str(project.get('export', {}).get('preset', 'medium')), *rate_control_args(project)]
     log_event('info', 'render', 'Canvas video encoder: ' + ('NVIDIA NVENC' if hardware else 'CPU libx264'))
@@ -234,17 +255,37 @@ def _encode_canvas_stream(devtools, project, path, *, width, height, fps, frame_
             # Keep exact frame ticks in the intermediate and stream-copy them.
             "-video_track_timescale", str(fps * 1024), "-f", "mp4", str(path),
         ], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors, creationflags=background_flags())
+        local_file = None
         try:
             def consume(data, index):
                 if cancel_check and cancel_check():
                     raise RuntimeError("Render cancelled")
                 if frame_transform:
+                    tick = time.perf_counter()
                     data = frame_transform(data, start_time + index / fps)
+                    timings["text_ms"] += (time.perf_counter()-tick)*1000
                 if len(data) != width * height * 4:
                     raise RuntimeError("Invalid transformed canvas frame size")
+                tick = time.perf_counter()
                 encoder.stdin.write(data)
+                timings["pipe_ms"] += (time.perf_counter()-tick)*1000
 
-            with frame_bridge(_local_origin(project.get('__renderOrigin')), width, height, consume) as (endpoint, state):
+            local_file = _local_staging_file(devtools, width, height)
+            previous = None
+
+            def enqueue(data, index):
+                # The next GPU frame can be rendered while Pillow and FFmpeg
+                # process this one. Hold at most one outstanding encode task.
+                nonlocal previous
+                if previous is not None:
+                    previous.result()
+                previous = pipeline.submit(consume, data, index)
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix='video-encode') as pipeline, frame_bridge(
+                _local_origin(project.get('__renderOrigin')), width, height, enqueue, local_file=local_file
+            ) as (endpoint, state):
+                if local_file:
+                    endpoint += '?local'
+                    log_event('info','render','Local lossless frame mailbox active')
                 for batch_start in range(0, frame_count, 8):
                     if cancel_check and cancel_check():
                         raise RuntimeError("Render cancelled")
@@ -254,12 +295,13 @@ def _encode_canvas_stream(devtools, project, path, *, width, height, fps, frame_
                                spectrum.read(index) if spectrum else []]
                               for index in range(batch_start, batch_end)]
                     script = (
-                        f"(async()=>{{const frames={json.dumps(frames)};for(const [time,amplitude,bands] of frames){{"
+                        f"(async()=>{{let compose=0,send=0,readback=0;const frames={json.dumps(frames)};for(const [time,amplitude,bands] of frames){{"
                         "try{window.__vfExportFrequencyData=bands;window.__vfExportSpectrum=bands.slice(0,64);"
-                        "await VFExport.renderFrame(time,amplitude);"
+                        "const tic=performance.now();await VFExport.renderFrame(time,amplitude);"
+                        "const draw=performance.now();compose+=draw-tic;"
                         f"window.__vfTransport=await VFFrameTransport.send(VFExport.canvas(),{json.dumps(endpoint)});"
-                        "}catch(error){throw new Error('Export frame at '+time.toFixed(3)+'s: '+(error?.stack||String(error)));}"
-                        "}return window.__vfTransport;})()"
+                        "readback+=window.__vfTransport.readback||0;send+=performance.now()-draw;}catch(error){throw new Error('Export frame at '+time.toFixed(3)+'s: '+(error?.stack||String(error)));}"
+                        "}return {...window.__vfTransport,compose,send,readback};})()"
                     )
                     try:
                         transport = devtools.evaluate(script)
@@ -271,6 +313,10 @@ def _encode_canvas_stream(devtools, project, path, *, width, height, fps, frame_
                         log_event('warning', 'render', 'Using lossless PNG compatibility transport after pixel readback failure: '
                                   + str(transport.get('fallbackReason') or 'unknown browser readback error'))
                         png_reported = True
+                    if isinstance(transport, dict):
+                        timings["compose_ms"] += transport.get("compose", 0)
+                        timings["transport_ms"] += transport.get("send", 0)
+                        timings["readback_ms"] += transport.get("readback", 0)
                     if state['error'] or state['frames'] != batch_end:
                         raise RuntimeError(state['error'] or
                             f"Canvas frame was not received (received {state['frames']}/{batch_end}; "
@@ -278,11 +324,15 @@ def _encode_canvas_stream(devtools, project, path, *, width, height, fps, frame_
                     if progress:
                         progress(.06 + .82 * batch_end / frame_count,
                                  f"Rendering frame {batch_end}/{frame_count} (single-pass encoder)")
+                if previous is not None:
+                    previous.result()
             encoder.stdin.close()
             if encoder.wait() != 0:
                 errors.seek(0)
                 raise RuntimeError(f"FFmpeg canvas export failed: {errors.read().decode('utf-8', errors='replace')}")
             elapsed = time.monotonic() - started
+            log_event("info", "render", "Frame timing (ms/frame, text and pipe included in transport): "
+                      + ", ".join(f"{key}={value/frame_count:.1f}" for key,value in timings.items()))
             log_event("info", "render", f"Single-pass canvas encoding: {frame_count} frames in {elapsed:.2f}s "
                       f"({frame_count / max(elapsed, .001):.1f} fps); flat lyrics={frame_transform is not None}")
         except Exception as error:
@@ -296,6 +346,8 @@ def _encode_canvas_stream(devtools, project, path, *, width, height, fps, frame_
                 raise HardwareEncoderError(errors.read().decode('utf-8', errors='replace') or str(error)) from error
             raise
         finally:
+            if local_file:
+                local_file.close()
             if spectrum:
                 spectrum.close()
             if encoder.stdin and not encoder.stdin.closed:
@@ -372,6 +424,7 @@ def _render_webgl_video_once(
         devtools: _DevTools | None = None
         try:
             devtools = _DevTools(_target_socket(port), port)
+            devtools.export_profile = profile
             devtools.cancel_check = cancel_check
             devtools.call("Page.enable")
             devtools.call("Runtime.enable")
@@ -381,13 +434,12 @@ def _render_webgl_video_once(
             devtools.call("Emulation.setDeviceMetricsOverride", {
                 "width": width, "height": height, "deviceScaleFactor": 1, "mobile": False,
             })
+            # Bootstrap the isolated renderer with its project before the editor
+            # initializes. A second page load used to construct every scene twice.
+            devtools.call("Page.addScriptToEvaluateOnNewDocument", {"source":
+                "if (window === window.top && location.origin === " + json.dumps(origin)
+                + ") { window.__vfInitialExportProject = " + json.dumps(clean_project) + "; }"})
             devtools.call("Page.navigate", {"url": origin})
-            time.sleep(1.0)
-            devtools.evaluate(
-                "localStorage.setItem('phrasync.project.v1', "
-                + json.dumps(json.dumps(clean_project)) + "); true"
-            )
-            devtools.call("Page.reload")
 
             ready = False
             for _ in range(120):

@@ -163,6 +163,8 @@
 
   const LEGACY_PRESETS = { "center-punch": "kinetic-slam", "karaoke": "wipe-fill", "neon": "neon-flux" };
 
+  for (const [id, spec] of Object.entries(PRESETS)) spec.id = id;
+
   /**
    * Preset with the project's own timing overrides applied.
    *
@@ -177,7 +179,8 @@
   }
 
   function preset(id) {
-    return PRESETS[id] || PRESETS[LEGACY_PRESETS[id]] || PRESETS["kinetic-slam"];
+    const key = Object.hasOwn(PRESETS, id) ? id : LEGACY_PRESETS[id];
+    return Object.hasOwn(PRESETS, key) ? PRESETS[key] : PRESETS["kinetic-slam"];
   }
 
   /* ------------------------------------------------------------------ *
@@ -340,6 +343,22 @@
       state.fill = spec.active === "wipe" ? p : ramp;
       // A short attack spike right on the syllable, then settle.
       const attack = 1 - ease.outQuint(clamp((t - start) / 0.16));
+      // Characterise the stress, then settle before the next syllable.
+      // Even the first word gets its gesture without anticipating the vocal.
+      const attackT = clamp((t-start)/Math.min(.24,Math.max(.06,(end-start)*.65)));
+      const settle = Math.sin(Math.PI*attackT) * (1-attackT)**2;
+      const side = word.index % 2 ? -1 : 1;
+      if (spec.id === "bold-stack") {
+        state.dx += .24 * side * settle;
+        state.rotate += 3.7 * side * settle;
+      } else if (spec.id === "cascade") {
+        state.dy -= .30 * settle;
+      } else if (spec.id === "kinetic-slam") {
+        state.dy += .19 * settle;
+        state.rotate -= 2.6 * side * settle;
+      } else if (spec.id === "focus-word") {
+        state.dx -= .17 * side * settle;
+      }
       switch (spec.active) {
         case "accent":
           state.scale *= 1 + 0.09 * attack;
@@ -424,12 +443,15 @@
       const radius = (1-ease.outCubic(progress))*2.8, angle=(1-progress)*Math.PI*3;
       state.dx += Math.cos(angle)*radius; state.dy += Math.sin(angle)*radius;
       state.scale *= .25+.75*ease.outCubic(progress); state.rotate += (1-progress)*-35;
-    } else if (spec.label === "Word Constellation" && state.role !== "active") {
+    } else if (spec.id === "constellation") {
       const phase=(word.index+1)*2.399963 + cue.start*.17;
-      state.dx += Math.cos(phase)*(2.2+(word.index%3)*.8);
-      state.dy += Math.sin(phase)*(1.2+(word.index%2)*.7);
-      state.scale *= .32+(word.index%3)*.07; state.opacity *= .5;
-      state.rotate = Math.sin(phase)*12;
+      const before = 1-clamp((t-start)/Math.min(.16,Math.max(.055,(end-start)*.35)));
+      const after = clamp((t-end)/.24);
+      const spread = Math.max(before**3,after*after*(3-2*after));
+      state.dx += Math.cos(phase)*(2.2+(word.index%3)*.8)*spread;
+      state.dy += Math.sin(phase)*(1.2+(word.index%2)*.7)*spread;
+      state.scale *= 1-(.68-(word.index%3)*.07)*spread; state.opacity *= 1-.5*spread;
+      state.rotate += Math.sin(phase)*12*spread;
     }
     state.opacity = clamp(state.opacity);
     return state;

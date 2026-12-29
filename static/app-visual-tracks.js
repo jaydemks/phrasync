@@ -6,7 +6,11 @@ Object.assign(ITALIAN, {
   "Track":"Traccia", "Transition":"Transizione", "Cut":"Taglio", "Crossfade":"Dissolvenza", "Wipe":"Tendina", "Slide":"Scorrimento",
   "Clip opacity":"Opacità clip", "Transition in (s)":"Transizione in entrata (s)", "Transition out (s)":"Transizione in uscita (s)",
   "Beat drop zoom (%)":"Drop zoom a tempo (%)", "Beat light pulse (%)":"Impulso luminoso a tempo (%)",
-  "Don't show this again":"Non mostrare più", "Maximum four background tracks.":"Massimo quattro tracce di sfondo.",
+  "Don't show this again":"Non mostrare più", "Maximum eight background tracks.":"Massimo otto tracce di sfondo.",
+  "Placement":"Posizionamento", "Fill frame":"Riempi fotogramma", "Overlay":"Sovrapposizione",
+  "Overlay size":"Dimensione sovrapposizione", "Overlay position X":"Posizione orizzontale", "Overlay position Y":"Posizione verticale",
+  "Auto-trim overlaps on the same track":"Taglia automaticamente le sovrapposizioni sulla stessa traccia",
+  "For a transition, set it on the incoming clip before extending it over the previous one.":"Per una transizione, impostala sulla clip in entrata prima di estenderla sopra la precedente.",
   "Effect trigger":"Attivazione effetti", "Beat grid":"Griglia dei beat", "Detected audio transients":"Transienti audio rilevati",
   "Remove track":"Rimuovi traccia", "Remove this track and its clips? Original media stays in the bin.":"Rimuovere questa traccia e i suoi clip? I media originali restano nella libreria."
 });
@@ -42,7 +46,11 @@ function refreshVisualTrackControls(clip) {
     remove.type="button"; remove.textContent="×"; remove.title=t("Remove track"); remove.setAttribute("aria-label",`${t("Remove track")} ${name}`);
     remove.onclick=()=>removeBackgroundTrack(i); row.append(label,remove); manager.append(row);
   });
-  if (clip) { select.value = clip.track || 0; document.getElementById("clipTransition").value = clip.transition || "cut"; }
+  if (clip) {
+    select.value = clip.track || 0;
+    document.getElementById("clipTransition").value = clip.transition || "cut";
+    document.getElementById("clipFit").value = clip.fit || "cover";
+  }
   document.getElementById("fxTrigger").value = project.background.effects?.trigger || "beat";
 }
 function initVisualTracks() {
@@ -53,7 +61,7 @@ function initVisualTracks() {
   };
   document.getElementById("addVisualTrack").onclick = () => {
     const tracks = project.background.tracks ||= ["V1"];
-    if (tracks.length >= 4) return toast(t("Maximum four background tracks."));
+    if (tracks.length >= 8) return toast(t("Maximum eight background tracks."));
     tracks.push(`V${tracks.length+1}`); refreshFootageControls(); footageChanged();
   };
   document.getElementById("addVisualClip").onclick = () => {
@@ -66,7 +74,11 @@ function initVisualTracks() {
   };
   document.getElementById("clipTrack").onchange = event => {
     const clip = selectedFootage(); if (!clip) return;
-    clip.track = Number(event.target.value); refreshFootageControls(); footageChanged();
+    clip.track = Number(event.target.value); autoTrimFootage(clip); refreshFootageControls(); footageChanged();
+  };
+  document.getElementById("clipFit").onchange = event => {
+    const clip = selectedFootage(); if (!clip) return;
+    clip.fit = event.target.value; refreshFootageControls(); footageChanged();
   };
   document.getElementById("clipTransition").onchange = event => {
     const clip = selectedFootage(); if (!clip) return;

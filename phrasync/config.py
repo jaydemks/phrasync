@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 APP_NAME = "Phrasync"
-APP_VERSION = "0.5.2"
+APP_VERSION = "0.5.3"
 LEGACY_PREFIX = "VERSEFRAME"  # the app shipped under this name before Phrasync
 
 

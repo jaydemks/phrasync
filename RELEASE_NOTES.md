@@ -1,3 +1,23 @@
+# Phrasync v0.5.3
+
+## Editing and source trim
+
+Drag IN and OUT on the source timeline, use I and O, or enter precise times before adding a clip. Video thumbnails and a selection counter show what you keep. Audio excerpts start at zero. A preview rounding fix keeps frame selection accurate near the end of long footage. We checked every frame of a three second selection near the end of a four hour source at 30 and 60 fps.
+
+Import MOV footage, including tested H.264, HEVC and ProRes samples. Drag media from Studio to any of eight tracks. Resize and position logos and artwork, adjust opacity, and optionally trim overlaps on the same track. Use View to choose which panels are visible.
+
+## Visuals and typography
+
+Generate a random look with editable visual layers and timed effects. Phrasync asks before replacing an existing look. Stack up to four procedural layers and adjust their movement, shading and response to music. New text effects include chrome, scanlines, waves and glitch. The 3D presets have more distinct movement and updated environments.
+
+## Fixes and performance
+
+Projects retain the selected aspect ratio and frame rate. MP4 export preserves shadows and glow, reduces text edge artifacts and speeds up 4K rendering in tested scenes with flat lyrics. Stopping transcription also cancels an active model download.
+
+The [Windows installer](https://apps.microsoft.com/detail/9NF9JBG2PKHX) is distributed through Microsoft Store. Version 0.5.3.0 becomes available after certification and rollout. GitHub provides the source code.
+
+Thanks to Impaler Music and everyone who tested Phrasync and reported issues.
+
 # Phrasync v0.5.2
 
 ## Editor layout on smaller screens

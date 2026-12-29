@@ -1,11 +1,19 @@
 "use strict";
 Object.assign(ITALIAN, {"Set IN (I)":"Imposta IN (I)","Set OUT (O)":"Imposta OUT (O)","Full timeline":"Timeline completa","Custom":"Personalizzata","Timeline":"Timeline","OUT must be after IN.":"OUT deve essere successivo a IN."});
+Object.assign(ITALIAN, {
+  "Export range": "Intervallo di esportazione", "Timeline length": "Durata timeline",
+  "Export IN seconds": "IN di esportazione in secondi", "Export OUT seconds": "OUT di esportazione in secondi",
+  "Timeline duration seconds": "Durata timeline in secondi"
+});
 function refreshExportRange() {
   const duration=projectDuration(), range=project.exportRange;
   if (!document.getElementById("exportIn")) return;
   document.getElementById("exportIn").value=range?.in ?? 0;
   document.getElementById("exportOut").value=range?.out ?? duration;
-  document.getElementById("exportRangeSummary").textContent=range ? `${formatTime(range.in)} → ${formatTime(range.out)} · ${(range.out-range.in).toFixed(2)}s` : t("Full timeline");
+  const summary = document.getElementById("exportRangeSummary");
+  summary.hidden = !range;
+  summary.textContent = range ? `${formatTime(range.in)} → ${formatTime(range.out)} · ${(range.out-range.in).toFixed(2)} s` : "";
+  document.getElementById("clearExportRange").disabled = !range;
   document.getElementById("timelineDurationMode").value=project.timelineDuration ? "custom" : "auto";
   document.getElementById("timelineDurationInput").value=duration;
   document.getElementById("timelineDurationInput").disabled=!project.timelineDuration;

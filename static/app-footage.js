@@ -18,8 +18,14 @@ const footageEffects = [
   ["spectrum", "Spectrum intensity (%)", 150], ["bpm", "Effect tempo (BPM, 0 = audio analysis)", 300],
   ["drop", "Beat drop zoom (%)", 30], ["pulse", "Beat light pulse (%)", 40], ["lightLeak", "Light leak (%)", 100]
 ];
+const overlayClipFields = [
+  ["overlayScale", "Overlay size", .05, 2, .01, .3],
+  ["overlayX", "Overlay position X", -1, 1, .01, 0],
+  ["overlayY", "Overlay position Y", -1, 1, .01, 0]
+];
 Object.assign(ITALIAN, {
   "Footage & effects": "Montaggio e effetti", "Use footage timeline": "Usa traccia di sfondo",
+  "Integrated visual": "Visual integrato",
   "Add images / videos": "Aggiungi immagini / video", "Background footage": "Clip di sfondo",
   "Select a clip": "Seleziona un clip", "Duplicate clip": "Duplica clip", "Remove clip": "Rimuovi clip",
   "Split at playhead": "Dividi al cursore", "Move the playhead inside the selected clip.": "Sposta il cursore all'interno del clip selezionato.",
@@ -56,6 +62,7 @@ function refreshFootageControls() {
   if (!document.getElementById("footageEnable")) return;
   exposeLegacyBackground();
   const bg = project.background, select = document.getElementById("footageSelect");
+  document.getElementById("footageAutoTrim").checked = bg.autoTrim !== false;
   document.getElementById("footageEnable").checked = Boolean(bg.footageEnabled);
   const clips = bg.clips || [];
   if (!clips.some(c => c.id === selectedFootageId)) selectedFootageId = null;
@@ -70,10 +77,12 @@ function refreshFootageControls() {
   document.getElementById("footageTools").hidden = !clip;
   document.getElementById("footageClipEditor").hidden = !clip;
   document.getElementById("clipLayerSettings").hidden = !clip;
+  document.getElementById("clipOverlaySettings").hidden = clip?.fit !== "overlay";
   refreshVisualTrackControls(clip);
   const loop=document.getElementById("clipLoop");loop.disabled=clip?.asset.kind!=="video";loop.checked=Boolean(clip?.loop);
   document.getElementById("clipEnabled").checked=clip?.enabled!==false;
   for (const [key] of footageClipFields) if (clip) document.getElementById(`clip-${key}`).value = clip[key] ?? (key === "opacity" ? 1 : 0);
+  for (const [key, , , , , fallback] of overlayClipFields) if (clip) document.getElementById(`clip-${key}`).value = clip[key] ?? fallback;
   for (const [key] of footageEffects) document.getElementById(`fx-${key}`).value = bg.effects?.[key] || 0;
   for (const key of ["color1", "color2"]) document.getElementById(`fx-${key}`).value = bg.effects?.[key] || (key === "color1" ? "#6b21a8" : "#ec4899");
   refreshMediaBin(); syncNumericSliders();
@@ -86,22 +95,27 @@ function footageChanged() {
 }
 async function importFootage(files) {
   const owner=project;
-  const button = document.getElementById("footageAdd"); button.disabled = true;
+  const imported = [];
+  const button = document.getElementById("footageAdd");
+  if (button.disabled) return imported;
+  button.disabled = true;
   try {
     for (const file of files) {
       const kind = file.type.startsWith("image/") || /\.(png|jpg|jpeg|webp|bmp)$/i.test(file.name) ? "image" : "video";
       const status = beginMediaImport(file);
       try {
         const asset = await uploadAsset(kind, file, status.progress); asset.kind = kind;
-        if(project!==owner){status.done();return;}
-        if (kind === "video" && !(asset.duration > 0)) throw new Error("Cannot read video duration. Use MP4 or WebM.");
+        if(project!==owner){status.done();return [];}
+        if (kind === "video" && !(asset.duration > 0)) throw new Error(t("Cannot read this video's duration."));
         (project.background.mediaLibrary ||= []).push(asset);
+        imported.push(asset);
         status.done(); refreshFootageControls(); scheduleSave();
       } catch (error) { status.failed(error.message); throw error; }
     }
     setAssetStatus(t("Ready. Drag media onto the timeline."), "success");
   } catch (error) { toast(error.message, "error"); setAssetStatus(error.message, "error"); }
   finally { button.disabled = false; document.getElementById("footageInput").value = ""; }
+  return imported;
 }
 function initFootage() {
   initMediaBin();
@@ -116,7 +130,12 @@ function initFootage() {
     input.addEventListener("change", () => {
       if (prefix === "clip") {
         const clip = selectedFootage(); if (!clip) return;
-        clip[key] = Number(input.value); constrainFootage(clip); refreshFootageControls();
+        const value = input.valueAsNumber;
+        if (!Number.isFinite(value)) { refreshFootageControls(); return; }
+        clip[key] = Math.max(min, max === null ? value : Math.min(max, value));
+        constrainFootage(clip);
+        if (["start", "end", "in", "rate"].includes(key)) autoTrimFootage(clip);
+        refreshFootageControls();
       } else {
         const value = Math.max(min, Math.min(max, Number(input.value) || 0));
         (project.background.effects ||= {})[key] = value; input.value = value;
@@ -125,6 +144,7 @@ function initFootage() {
     });
   };
   footageClipFields.forEach(args => field(...args, editor, "clip"));
+  overlayClipFields.forEach(([key, label, min, max, step]) => field(key, label, min, max, step, document.getElementById("clipOverlaySettings"), "clip"));
   footageEffects.forEach(([key, label, max]) => field(key, label, 0, max, 1, controls, "fx"));
   for (const key of ["color1", "color2"]) {
     const label = document.createElement("label"); label.className = "field";
@@ -135,6 +155,10 @@ function initFootage() {
   }
   initEffectTracks();
   document.getElementById("footageEnable").addEventListener("change", event => { project.background.footageEnabled = event.target.checked; footageChanged(); });
+  document.getElementById("footageAutoTrim").onchange = event => {
+    project.background.autoTrim = event.target.checked;
+    scheduleSave();
+  };
   document.getElementById("footageAdd").addEventListener("click", () => document.getElementById("footageInput").click());
   document.getElementById("footageInput").addEventListener("change", event => importFootage([...event.target.files]));
   document.getElementById("footageSelect").addEventListener("change", event => { selectedFootageId = event.target.value; refreshFootageControls(); });
@@ -145,15 +169,10 @@ function initFootage() {
   document.getElementById("footageSplit").addEventListener("click", () => {
     const clip = selectedFootage(), time = currentPlaybackTime();
     if (!clip || time <= clip.start + .05 || time >= clip.end - .05) return toast(t("Move the playhead inside the selected clip."));
-    const copy = clone(clip), p = (time - clip.start) / (clip.end - clip.start);
-    copy.fadeIn = 0; clip.fadeOut = 0;
-    copy.id = crypto.randomUUID(); copy.start = time;
-    if (clip.asset.kind === "video") copy.in = clip.loop ? (clip.in + (time-clip.start)*clip.rate)%clip.asset.duration : clip.in + (time - clip.start) * clip.rate;
-    for (const axis of ["x", "y", "zoom"]) {
-      const value = clip[`${axis}Start`] * (1 - p) + clip[`${axis}End`] * p;
-      clip[`${axis}End`] = value; copy[`${axis}Start`] = value;
-    }
-    clip.end = time; project.background.clips.push(copy); selectedFootageId = copy.id;
+    const copy = footageSlice(clip, time, clip.end);
+    copy.id = crypto.randomUUID(); copy.fadeIn = 0;
+    Object.assign(clip, footageSlice(clip, clip.start, time), { fadeOut: 0 });
+    project.background.clips.push(copy); selectedFootageId = copy.id;
     refreshFootageControls(); footageChanged();
   });
   document.getElementById("footageDuplicate").addEventListener("click", () => {
@@ -198,7 +217,17 @@ function initFootage() {
     constrainFootage(clip);
     const element = lane.querySelector(`[data-id="${clip.id}"]`); if (element) positionFootageBlock(element, clip);
   });
-  const release = () => { if (!footageDrag) return; footageDrag = null; refreshFootageControls(); footageChanged(); };
+  const release = event => {
+    if (!footageDrag) return;
+    const { original, id } = footageDrag;
+    footageDrag = null;
+    const clip = (project.background.clips || []).find(item => item.id === id);
+    if (clip && (clip.start !== original.start || clip.end !== original.end || clip.track !== original.track)) {
+      if (event.type === "pointercancel") Object.assign(clip, original);
+      else autoTrimFootage(clip);
+    }
+    refreshFootageControls(); footageChanged();
+  };
   lane.addEventListener("pointerup", release); lane.addEventListener("pointercancel", release); lane.addEventListener("lostpointercapture", release);
   lane.addEventListener("auxclick", event => { if (event.button === 1) event.preventDefault(); });
   lane.addEventListener("wheel", event => {
@@ -208,8 +237,9 @@ function initFootage() {
   }, { passive: false });
   lane.addEventListener("dblclick", () => { document.getElementById("footageSection").open = true; document.getElementById("footageSelect").focus(); });
   document.addEventListener("phrasync-language-change", () => {
-    for (const [key, label] of [...footageClipFields, ...footageEffects]) {
-      const input = document.getElementById(`${footageClipFields.some(a => a[0] === key) ? "clip" : "fx"}-${key}`);
+    const clipFields = [...footageClipFields, ...overlayClipFields];
+    for (const [key, label] of [...clipFields, ...footageEffects]) {
+      const input = document.getElementById(`${clipFields.some(a => a[0] === key) ? "clip" : "fx"}-${key}`);
       if (input) { input.closest("label").querySelector("span").textContent = t(label); input.setAttribute("aria-label", t(label)); }
     }
     refreshFootageControls();
@@ -233,12 +263,21 @@ function renderFootageLane() {
   (project.background.tracks || ["V1"]).forEach((track,i) => {
     const label=document.createElement("span"); label.className="footage-track-label"; label.style.top=`${backgroundTrackRow(i)*38+11}px`; label.textContent=track; lane.append(label);
   });
-  if (!clips.length) { lane.textContent = t("Drag media here"); return; }
+  if (!clips.length) {
+    const hint = document.createElement("span");
+    hint.className = "footage-empty";
+    hint.textContent = t("Drag media here");
+    lane.append(hint);
+    return;
+  }
   const offset = project.timing.offset || 0;
   for (const clip of clips.filter(c => c.end - offset > timeline.viewStart && c.start - offset < timeline.viewStart + timeline.viewSpan)) {
     const block = document.createElement("div"); block.className = `footage-block${clip.id === selectedFootageId ? " selected" : ""}`;
     block.style.opacity=clip.enabled===false?".4":"1";
-    block.dataset.id = clip.id; block.title = `${clip.asset.name} · ${clip.start.toFixed(2)}–${clip.end.toFixed(2)}s`;
+    block.dataset.id = clip.id;
+    block.dataset.kind = clip.asset.kind;
+    const type = {visual: "Integrated visual", image: "Image", video: "Video"}[clip.asset.kind];
+    block.title = `${t(type)} · ${clip.asset.name} · ${clip.start.toFixed(2)}–${clip.end.toFixed(2)}s`;
     const name = document.createElement("span"); name.textContent = `V${(clip.track||0)+1} · ${clip.asset.kind === "visual" ? "◇" : clip.asset.kind === "image" ? "▧" : "▶"} ${clip.asset.name}`;
     const handles = ["start", "end"].map(edge => { const handle = document.createElement("i"); handle.dataset.edge = edge; handle.className = `footage-edge ${edge}`; return handle; });
     block.append(...handles, name); positionFootageBlock(block, clip); lane.append(block);

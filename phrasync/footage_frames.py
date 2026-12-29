@@ -8,6 +8,7 @@ import math
 import secrets
 import threading
 from urllib.parse import urlparse, parse_qs
+from .footage import MAX_BACKGROUND_TRACKS
 from .storage import get_asset
 
 
@@ -95,7 +96,8 @@ def footage_frame_bridge(origin, project):
                         asset = get_asset(assets[key], 'video')
                         if not asset: raise ValueError('Missing footage asset')
                         readers[key] = PacketReader(asset.path, time)
-                        while len(readers) > 8: readers.popitem(last=False)[1].close()
+                        while len(readers) > MAX_BACKGROUND_TRACKS * 2:
+                            readers.popitem(last=False)[1].close()
                         result = readers[key].config
                     else:
                         reader = readers.pop(key); readers[key] = reader

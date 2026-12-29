@@ -21,7 +21,7 @@ https://github.com/user-attachments/assets/9ec2387b-2c79-4257-980f-3e578a12f39b
 In both modes you can:
 
 - Correct text, add or remove cues, and adjust word and phrase timing with dragging, snapping, nudging, tap sync, and auto-align. Manually added lines remain visible even when they overlap a transcription (fixed in 0.4.4).
-- Build an edit from a media bin: drag images, videos and built-in 2D/3D visuals onto up to four background tracks. Move, trim, split or duplicate clips, adjust opacity and transitions, and animate pan/zoom. Right-click a clip for quick controls; unused tracks can be removed without deleting your source media.
+- Build an edit from a media bin: drag images, videos and built-in 2D/3D visuals onto up to eight background tracks. Move, trim, split or duplicate clips, adjust opacity and transitions, and animate pan/zoom. Right-click a clip for quick controls; unused tracks can be removed without deleting your source media.
 - Add black-and-white, gradients, particles and an audio-reactive spectrum; trigger shake, pendulum motion, flashes, zoom drops and light pulses from beats or detected transients. Place individual events on four FX lanes, with their own intensity, timing and fades. Spiral Flight and Word Constellation work with both 2D and 3D text. Flash effects are optional and can affect photosensitive viewers.
 - Set export IN/OUT with **I/O**, draggable timeline markers or exact seconds to render just a section. Timeline length follows your media automatically or can be set manually. Use shared zoom/pan controls and shortcuts to fit the whole timeline, a selection or the export range. Middle-mouse dragging and the scrollbar let you move around.
 - Combine rain, snow, fog, storms or falling leaves with worlds, images and video layers. **Atmosphere** controls intensity, wind, speed and optional lightning. Rain and snow follow the world's 3D perspective, including Lost in the Ocean; weather can also be timed on the FX lanes.
@@ -32,11 +32,24 @@ In both modes you can:
 - Use **File → New / Load / Save** with Windows file dialogs and keyboard shortcuts. Choose the destination for subtitle exports too. MP4 export requires a chosen folder, writes one named file, and supports a custom bitrate such as 150 Mbps; a compatibility encoder helps with 4K when the browser codec is unavailable.
 - Open **Diagnostics** to inspect errors and relevant Windows/hardware details before sharing a support report.
 
-The editor, timeline, and first-run explanation are shown here:
+### What’s new in 0.5.3
+
+- **A larger editing timeline.** Use up to eight background tracks for footage, built-in visuals, transparent logos and cover artwork. Set an overlay’s position, size and opacity in the clip controls. When clips overlap on the same track, auto-trim cuts the covered section and keeps the remaining pieces. You can turn it off, and clips with a transition can still overlap.
+- **MOV import and source trim.** Import camera footage directly, including tested MOV samples with H.264, HEVC and ProRes. Drag the IN and OUT handles on the source timeline, press I and O or enter exact times. Preview the selected video or audio before adding it. Source files are preserved, and export IN/OUT still selects what to render from the timeline.
+- **More distinct 3D typography.** Choose between a sideways glide, vertical drop, hinged panels and other movements. Preview and MP4 retain text shadow and glow, and project settings preserve your chosen aspect ratio and frame rate.
+
+- **Generate a random look.** Create two editable visual layers and three effects lanes in one click. Use the analysed beat and energy to place accents, then refine the look by hand. Phrasync asks before replacing your existing effects.
+- **A clearer workspace.** Use View to customise panels. Stack up to four visual layers, combine shaders with text motion and export 4K projects faster. Stopping transcription also cancels the model download.
+
+See the [release notes](RELEASE_NOTES.md) for details.
 
 | Preview | Timeline | First run |
 | --- | --- | --- |
 | ![Lyric preview](docs/media/kinetic-preview.png) | ![Timing timeline](docs/media/timeline-editor.png) | ![Model download explanation](docs/media/first-run.png) |
+
+**0.5.3 editing timeline** with footage, an overlay, lyric cues, effects and an export range.
+
+![Phrasync 0.5.3 timeline with stacked media tracks, a lyric track, FX clips and export IN and OUT controls](docs/media/multitrack-editing.png)
 
 **0.5.2** improves the editor on smaller screens with scrollable lyrics, resizable panels and a choice of centered or full-width timeline. Community credits are available in the welcome screen and from File or Settings.
 
@@ -44,9 +57,9 @@ The editor, timeline, and first-run explanation are shown here:
 
 ## Get Phrasync
 
-**Microsoft Store:** [Install the free Windows app](https://apps.microsoft.com/detail/9NF9JBG2PKHX). The Store build packages the same local editor in a dedicated window with Windows file dialogs and an in-app update check. GitHub and Store releases use the same version line. The matching 0.5.2.0 update becomes available after Microsoft Store certification and rollout. Check the listing for the version currently offered.
+**Microsoft Store:** [Install the free Windows app](https://apps.microsoft.com/detail/9NF9JBG2PKHX). The Store build packages the same local editor in a dedicated window with Windows file dialogs and an in-app update check. GitHub and Store releases use the same version line. The matching 0.5.3.0 update becomes available after Microsoft Store certification and rollout. Check the listing for the version currently offered.
 
-**GitHub source:** The current source release is [v0.5.2](https://github.com/jaydemks/phrasync/releases/tag/v0.5.2). On Windows, install [Python 3.11 or 3.12](https://www.python.org/downloads/) with its `py` launcher, clone or download the repository, and run `run_windows.bat`. The first launch installs dependencies. For the same editor in your local browser, run `.venv\Scripts\python.exe app.py --external-browser` after setup. The GitHub release has source code, not a ready-to-install Windows package. Linux and macOS launch scripts are included but are not release-tested like Windows.
+**GitHub source:** The current source release is [v0.5.3](https://github.com/jaydemks/phrasync/releases/tag/v0.5.3). On Windows, install [Python 3.11 or 3.12](https://www.python.org/downloads/) with its `py` launcher, clone or download the repository, and run `run_windows.bat`. The first launch installs dependencies. For the same editor in your local browser, run `.venv\Scripts\python.exe app.py --external-browser` after setup. The GitHub release has source code, not a ready-to-install Windows package. Linux and macOS launch scripts are included but are not release-tested like Windows.
 
 Phrasync began as a local browser editor. The Windows app is a more convenient way to install and use it; both modes share the same code and local engine. You can modify the open-source project and run your changes in either mode. You cannot directly edit the installed Store package.
 

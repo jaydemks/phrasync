@@ -28,7 +28,12 @@ window.VFFootageDecoder = (() => {
     }, error(error) { reader.failure = error; }});
     reader.decoder.configure(config);
     readers.set(key, reader);
-    while (readers.size > 8) { const oldest=readers.keys().next().value; close(readers.get(oldest)); readers.delete(oldest); }
+    const capacity = Math.max(8, (project.background.tracks?.length || 1) * 2);
+    while (readers.size > capacity) {
+      const oldest = readers.keys().next().value;
+      close(readers.get(oldest));
+      readers.delete(oldest);
+    }
     return reader;
   }
   async function frame(key, time) {

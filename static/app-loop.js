@@ -31,7 +31,7 @@ function animationLoop(now) {
   let glScene = null;
   try {
     glScene = project.background.type === "dynamic" && !VFMedia.enabled()
-      ? drawDynamicVisual(now)
+      ? drawDynamicVisual(time * 1000)
       : prepareWebGLOverlay(time);
   } catch (error) {
     // One bad frame must not kill the loop and freeze the whole editor.
@@ -47,7 +47,7 @@ function animationLoop(now) {
     lastPlaybackPaint = time;
   } else renderLyric();
   glScene?.render();
-  try { VFMedia.preview(time, playing); }
+  try { VFMedia.preview(time, playing); VFCreativeText.preview(time, project); }
   catch (error) {
     if (!window.__mediaErrorShown) { window.__mediaErrorShown = true; console.error("Footage preview failed:", error); toast(error.message, "error"); }
   }

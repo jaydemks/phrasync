@@ -68,7 +68,8 @@ function initClipContextMenu() {
     command("Split here", () => { seekTo(contextTime); document.getElementById("footageSplit").click(); }, contextTime <= clip.start + .05 || contextTime >= clip.end - .05);
     command("Split at playhead", () => document.getElementById("footageSplit").click(), currentPlaybackTime() <= clip.start + .05 || currentPlaybackTime() >= clip.end - .05);
     command("Duplicate clip", () => document.getElementById("footageDuplicate").click());
-    command("Move to playhead", () => { const c = current(), length = c.end - c.start; c.start = Math.max(0, currentPlaybackTime()); c.end = c.start + length; commit(); });
+    command("Move to playhead", () => { const c = current(), length = c.end - c.start; c.start = Math.max(0, currentPlaybackTime()); c.end = c.start + length; autoTrimFootage(c); commit(); });
+    if (clip.asset.kind === "video" && clip.asset.duration >= .05) command("Trim source", () => openMediaTrim(clip.asset, false, clip));
     adjustment("Speed", clip.rate, .25, 4, .05, (c,v) => { c.rate = v; });
     adjustment("Zoom", clip.zoomStart, 1, 4, .01, (c,v) => { c.zoomStart = c.zoomEnd = v; });
     adjustment("Clip opacity", clip.opacity ?? 1, 0, 1, .01, (c,v) => { c.opacity = v; });

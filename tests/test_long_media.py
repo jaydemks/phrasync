@@ -116,7 +116,8 @@ def test_raw_upload_api_preserves_asset_schema(tmp_path, monkeypatch):
     import app as app_module
 
     monkeypatch.setattr(storage, "UPLOADS_DIR", tmp_path)
-    monkeypatch.setattr(app_module, "probe_duration", lambda path: 14400.0)
+    from phrasync import media_edit
+    monkeypatch.setattr(media_edit, "probe_duration", lambda path: 14400.0)
     response = TestClient(app_module.app).post("/api/assets/video/stream?filename=long.mp4", content=b"video-bytes")
     assert response.status_code == 200
     asset = response.json()

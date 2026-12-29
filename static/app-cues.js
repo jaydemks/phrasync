@@ -146,7 +146,7 @@ function renderCueList(options = {}) {
   });
   els.cueList.append(fragment);
   scroller.scrollTop = scrollTop;
-  els.cueCount.textContent = `${project.cues.length} cue${project.cues.length === 1 ? "" : "s"}`;
+  els.cueCount.textContent = `${project.cues.length} ${t(project.cues.length === 1 ? "cue" : "cues")}`;
 }
 
 function duplicateCue(id = selectedCueId) {

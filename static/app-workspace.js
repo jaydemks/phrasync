@@ -7,6 +7,13 @@ Object.assign(ITALIAN, {
   "Resize lyrics panel": "Ridimensiona il pannello testi",
   "Resize timeline": "Ridimensiona la timeline",
   "Scroll lyrics and editing tools": "Scorri testi e strumenti di modifica",
+  "View": "Vista", "Workspace panels": "Riquadri dell’editor", "Preview": "Anteprima",
+  "Text editor": "Editor testi", "Show all panels": "Mostra tutti i riquadri",
+  "Audio waveform": "Forma d’onda audio", "Images": "Immagini", "Auto": "Automatica",
+  "Clear text": "Svuota", "cue": "frase", "cues": "frasi",
+  "Analyze the audio to display its waveform": "Analizza l’audio per vedere la forma d’onda",
+  "Load a song to use the timeline": "Carica una canzone per vedere la forma d’onda",
+  "Select a phrase to edit individual words": "Seleziona una frase per modificare le singole parole",
 });
 
 function initWorkspaceLayout() {
@@ -14,6 +21,9 @@ function initWorkspaceLayout() {
   const toggle = document.getElementById("timelineWidthToggle");
   const compact = matchMedia("(max-height: 800px)");
   const storageKey = "phrasync.workspace.layout";
+  const viewMenu = document.getElementById("viewMenu");
+  const viewControls = [...viewMenu.querySelectorAll("[data-view]")];
+  const grips = {studioPanel:"studioGrip", lyricsPanel:"lyricsGrip", timelineDock:"dockGrip"};
   let preferences = {};
   try { preferences = JSON.parse(localStorage.getItem(storageKey)) || {}; } catch {}
 
@@ -22,13 +32,47 @@ function initWorkspaceLayout() {
   }
 
   function applyLayout() {
-    const layout = preferences.layout || (compact.matches ? "center" : "full");
+    const hidden = Array.isArray(preferences.hidden) ? preferences.hidden : [];
+    for (const control of viewControls) {
+      const id = control.dataset.view;
+      const visible = !hidden.includes(id);
+      control.checked = visible;
+      document.getElementById(id).hidden = !visible;
+    }
+    for (const [id, grip] of Object.entries(grips)) {
+      document.getElementById(grip).hidden = hidden.includes(id) ||
+        (id !== "timelineDock" && hidden.includes("previewPanel"));
+    }
+    workspace.dataset.studio = hidden.includes("studioPanel") ? "hidden" : "shown";
+    workspace.dataset.lyrics = hidden.includes("lyricsPanel") ? "hidden" : "shown";
+    workspace.dataset.preview = hidden.includes("previewPanel") ? "hidden" : "shown";
+    workspace.dataset.timeline = hidden.includes("timelineDock") ? "hidden" : "shown";
+    const layout = hidden.includes("previewPanel") ? "full" : preferences.layout || (compact.matches ? "center" : "full");
     workspace.dataset.timelineLayout = layout;
+    toggle.disabled = hidden.includes("previewPanel");
     toggle.setAttribute("aria-pressed", String(layout === "full"));
+    window.dispatchEvent(new Event("resize"));
   }
   applyLayout();
   if (compact.matches) document.getElementById("bulkLyricsTools").open = false;
   compact.addEventListener("change", applyLayout);
+  for (const control of viewControls) control.onchange = () => {
+    preferences.hidden = viewControls.filter(item => !item.checked).map(item => item.dataset.view);
+    applyLayout();
+    saveLayout();
+  };
+  document.getElementById("showAllPanels").onclick = () => {
+    preferences.hidden = [];
+    applyLayout();
+    saveLayout();
+  };
+  document.addEventListener("pointerdown", event => { if (!viewMenu.contains(event.target)) viewMenu.open = false; });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && viewMenu.open) {
+      viewMenu.open = false;
+      viewMenu.querySelector("summary").focus();
+    }
+  });
   toggle.addEventListener("click", () => {
     preferences.layout = workspace.dataset.timelineLayout === "full" ? "center" : "full";
     applyLayout();
@@ -105,7 +149,7 @@ function initWorkspaceLayout() {
   let timelineWidth = 0;
   new ResizeObserver(([entry]) => {
     const width = entry.contentRect.width;
-    if (width === timelineWidth) return;
+    if (!width || width === timelineWidth) return;
     timelineWidth = width;
     timeline.resize();
   }).observe(els.timelineWrap);

@@ -30,14 +30,21 @@ APP_SCRIPTS = [
     "app-ocean.js",
     "app-text-orientation.js",
     "app-ui.js",
+    "app-canvas.js",
     "app-fonts.js",
     "app-lyrics.js",
     "app-visuals.js",
     "media-effects.js",
     "effect-automation.js",
+    "creative-fx.js",
+    "creative-text.js",
+    "app-creative.js",
+    "app-random-look.js",
     "app-background-bridge.js",
     "app-effect-tracks.js",
     "visual-clips.js",
+    "app-footage-trim.js",
+    "app-media-trim.js",
     "app-footage.js",
     "app-media-bin.js",
     "app-editor-tools.js",
@@ -118,7 +125,7 @@ def test_3d_mode_is_not_coupled_to_background_or_canvas_visibility():
     assert "prepareWebGLOverlay(time)" in visuals
     assert "project.background.type === \"dynamic\"" in loop
     assert "prepareWebGLOverlay(time)" in loop
-    assert loop.index("drawDynamicVisual(now)") < loop.index("updatePlaybackUI(time)")
+    assert loop.index("drawDynamicVisual(") < loop.index("updatePlaybackUI(time)")
     assert loop.index("updatePlaybackUI(time)") < loop.index("glScene?.render()")
 
     assert "return lyric3DEnabled();" in lyrics

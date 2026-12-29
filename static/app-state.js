@@ -118,7 +118,8 @@ const LEGACY_STYLE_PRESETS = { "center-punch": "kinetic-slam", karaoke: "wipe-fi
 
 /** Bring pre-kinetic saved projects onto the current schema. */
 function migrateProject(input) {
-  const next = deepMerge(DEFAULT_PROJECT, input);
+  // Keep mutable settings in partial and legacy projects independent of defaults.
+  const next = deepMerge(clone(DEFAULT_PROJECT), input);
   next.version = 2;
   if (!["lyric", "subtitles"].includes(next.mode)) next.mode = "lyric";
   if (!next.sourceAssetId && next.audioAssetId) next.sourceAssetId = next.audioAssetId;
@@ -138,6 +139,7 @@ function migrateProject(input) {
 }
 
 function loadLocalProject() {
+  if (globalThis.__vfInitialExportProject) return migrateProject(globalThis.__vfInitialExportProject);
   try {
     let raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {

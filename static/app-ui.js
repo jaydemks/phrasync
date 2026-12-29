@@ -60,14 +60,18 @@ function setAssetStatus(message, type = "") {
 function scheduleSave() {
   clearTimeout(saveTimer);
   els.autosaveStatus.textContent = "Saving…";
-  saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
-      els.autosaveStatus.textContent = "Autosaved locally";
-    } catch {
-      els.autosaveStatus.textContent = "Autosave unavailable";
-    }
-  }, 350);
+  saveTimer = setTimeout(saveLocalProject, 350);
+}
+
+function saveLocalProject() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
+    els.autosaveStatus.textContent = "Autosaved locally";
+  } catch {
+    els.autosaveStatus.textContent = "Autosave unavailable";
+  }
 }
 
 function normalizeCues() {
@@ -141,35 +145,8 @@ function updateRangeUI(input) {
   }
 }
 
-function setCanvasDimensions() {
-  const aspect = project.canvas.aspect;
-  const resolution = Number(els.resolutionSelect.value || 1080);
-  if (aspect === "16:9") {
-    project.canvas.width = Math.round(resolution * 16 / 9);
-    project.canvas.height = resolution;
-  } else if (aspect === "9:16") {
-    project.canvas.width = resolution;
-    project.canvas.height = Math.round(resolution * 16 / 9);
-  } else {
-    project.canvas.width = resolution;
-    project.canvas.height = resolution;
-  }
-  project.canvas.fps = Number(els.fpsSelect.value || 30);
-  els.previewResolution.textContent = `${project.canvas.width} × ${project.canvas.height} · ${project.canvas.fps} fps`;
-  els.stage.dataset.aspect = aspect;
-  const ratio = project.canvas.width / Math.max(1, project.canvas.height);
-  els.stage.style.setProperty("--stage-ar", `${project.canvas.width} / ${project.canvas.height}`);
-  els.stage.style.setProperty("--stage-ar-num", ratio.toFixed(4));
-  applyStageStyle();
-  scheduleSave();
-}
-
-function inferResolution() {
-  if (project.canvas.aspect === "16:9") return project.canvas.height;
-  return project.canvas.width;
-}
-
 function applyProjectToControls() {
+  window.refreshCreativeControls?.();
   normalizeCues();
   els.projectTitle.value = project.title;
   els.audioName.textContent = project.audio?.name || "Add song";
@@ -225,11 +202,8 @@ function applyProjectToControls() {
   els.backgroundColor.value = project.background.backgroundColor;
   els.secondaryColor.value = project.background.secondaryColor;
   els.aspectSelect.value = project.canvas.aspect;
-  els.resolutionSelect.value = String(inferResolution());
-  if (![...els.resolutionSelect.options].some(option => option.value === els.resolutionSelect.value)) {
-    els.resolutionSelect.value = "1080";
-  }
-  els.fpsSelect.value = String(project.canvas.fps);
+  displayCanvasOption(els.resolutionSelect, inferResolution());
+  displayCanvasOption(els.fpsSelect, project.canvas.fps);
   els.qualitySelect.value = String(project.export.crf);
   els.rateControlSelect.value = project.export.bitrateMbps != null ? "bitrate" : "auto";
   els.bitrateInput.value = String(project.export.bitrateMbps ?? 50);
@@ -243,7 +217,7 @@ function applyProjectToControls() {
   updatePresetPresentation();
   applyBackgroundPreview();
   applyAudioPreview();
-  applyStageStyle();
+  syncCanvasPreview();
   renderCueList();
   updateDurationUI();
   updatePresetHint();
@@ -260,9 +234,11 @@ function updatePresetHint() {
 }
 
 function applyAudioPreview() {
+  refreshAudioTrim();
   if (project.audio?.url) {
-    if (els.audioPlayer.src !== new URL(project.audio.url, location.href).href) {
-      els.audioPlayer.src = project.audio.url;
+    const url = project.audio.previewUrl || project.audio.url;
+    if (els.audioPlayer.src !== new URL(url, location.href).href) {
+      els.audioPlayer.src = url;
       els.audioPlayer.load();
     }
     els.noAudioHint.hidden = true;
@@ -323,7 +299,7 @@ function applyBackgroundTypeUI() {
   applyOceanUI();
   if (!dynamic) {
     const isImage = project.background.type === "image";
-    els.backgroundInput.accept = isImage ? "image/*,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" : "video/mp4,video/webm,.mp4,.webm";
+    els.backgroundInput.accept = isImage ? "image/*,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" : "video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov";
     els.backgroundHint.textContent = isImage ? "PNG, JPG, WEBP" : "MP4 (H.264/AAC) or WebM";
     const asset = activeBackgroundAsset();
     els.backgroundName.textContent = asset?.name || `Choose ${project.background.type}`;
@@ -340,8 +316,9 @@ function applyBackgroundPreview() {
     if (asset?.url) els.backgroundImage.src = asset.url;
   } else if (type === "video") {
     const asset = project.background.videoAsset;
-    if (asset?.url && els.backgroundVideo.src !== new URL(asset.url, location.href).href) {
-      els.backgroundVideo.src = asset.url;
+    const url = asset?.previewUrl || asset?.url;
+    if (url && els.backgroundVideo.src !== new URL(url, location.href).href) {
+      els.backgroundVideo.src = url;
       els.backgroundVideo.load();
     }
   }

@@ -6,10 +6,12 @@ import math
 from .storage import get_asset
 from .media import probe_duration
 from .effect_automation import validate_automation
+from .creative import validate_creative, has_vj_layers
 
 EFFECTS = {"bw": 100, "pendulum": 15, "shake": 8, "flash": 60, "gradient": 80,
            "particles": 100, "spectrum": 150, "bpm": 300, "drop": 30, "pulse": 40, "lightLeak": 100,
            "rain":150, "snow":150, "fog":150, "storm":150, "leaves":150}
+MAX_BACKGROUND_TRACKS = 8
 
 
 def atmosphere_enabled(bg: dict) -> bool:
@@ -21,7 +23,7 @@ def weather_only_world(project: dict) -> bool:
     """Native 3D precipitation needs no extra canvas composition or encoder."""
     bg=project.get('background') or {}
     weather={'rain','snow','fog','storm','leaves'}
-    return (bg.get('type')=='dynamic' and bg.get('visual')=='scene3d' and not bg.get('footageEnabled')
+    return (bg.get('type')=='dynamic' and bg.get('visual')=='scene3d' and not bg.get('footageEnabled') and not has_vj_layers(project)
         and not any(float((bg.get('effects') or {}).get(key) or 0)>0 for key in EFFECTS if key not in weather|{'bpm'})
         and not any(c.get('enabled',True) and c.get('kind') not in weather for c in bg.get('effectClips') or []))
 
@@ -37,7 +39,7 @@ def validate_atmosphere(bg: dict) -> None:
 
 def effects_enabled(project: dict) -> bool:
     bg = project.get("background") or {}
-    return bool(bg.get("footageEnabled")) or atmosphere_enabled(bg) or any(c.get('enabled', True) for c in bg.get('effectClips') or []) or any(
+    return bool(bg.get("footageEnabled")) or has_vj_layers(project) or atmosphere_enabled(bg) or any(c.get('enabled', True) for c in bg.get('effectClips') or []) or any(
         float((bg.get("effects") or {}).get(key) or 0) > 0 for key in EFFECTS if key != "bpm"
     )
 
@@ -45,6 +47,7 @@ def effects_enabled(project: dict) -> bool:
 def prepare_footage(project: dict) -> dict:
     project = copy.deepcopy(project)
     bg = project.setdefault("background", {})
+    validate_creative(project)
     validate_atmosphere(bg)
     if bg.get('type', 'dynamic') not in {'dynamic', 'image', 'video'}:
         raise ValueError('Unknown background type')
@@ -71,8 +74,8 @@ def prepare_footage(project: dict) -> dict:
         raise ValueError("Invalid footage timeline")
     durations = {}
     tracks = bg.get("tracks") or ["V1"]
-    if not isinstance(tracks, list) or not 1 <= len(tracks) <= 4:
-        raise ValueError("Use between one and four background tracks")
+    if not isinstance(tracks, list) or not 1 <= len(tracks) <= MAX_BACKGROUND_TRACKS:
+        raise ValueError(f"Use between one and {MAX_BACKGROUND_TRACKS} background tracks")
     for clip in clips:
         if not isinstance(clip.get('enabled',True),bool):
             raise ValueError('Invalid clip enabled state')
@@ -103,6 +106,13 @@ def prepare_footage(project: dict) -> dict:
             clip[key] = value
         if clip.get("transition", "cut") not in {"cut", "fade", "wipe", "slide"}:
             raise ValueError("Unknown clip transition")
+        if clip.get("fit", "cover") not in {"cover", "overlay"}:
+            raise ValueError("Unknown clip placement")
+        for key, low, high, default in [("overlayScale", .05, 2, .3), ("overlayX", -1, 1, 0), ("overlayY", -1, 1, 0)]:
+            value = float(clip.get(key, default))
+            if not math.isfinite(value) or not low <= value <= high:
+                raise ValueError(f"Invalid overlay setting: {key}")
+            clip[key] = value
         numbers = {key: float(clip.get(key, default)) for key, default in
                    [("start", 0), ("end", 0), ("in", 0), ("rate", 1), ("zoomStart", 1), ("zoomEnd", 1),
                     ("xStart", 0), ("yStart", 0), ("xEnd", 0), ("yEnd", 0)]}

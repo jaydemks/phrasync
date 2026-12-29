@@ -4,7 +4,7 @@ import math
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
@@ -16,12 +16,14 @@ from .processes import background_flags
 from .media import audio_envelope, decode_audio_frame, ffmpeg_exe, probe_duration
 from .storage import Asset, get_asset, get_av_asset
 from .render_backgrounds import DynamicBackground
-from .render_typography import render_text_layer
+from .audio_spectrum import SpectrumSource
+from .render_typography import render_text_tile
 from .render_utils import apply_dim, cover, scale_for_canvas
 from .subtitles import normalize_cues
 from .webgl_renderer import render_webgl_video
 from .encoding import rate_control_args
 from .footage import prepare_footage, effects_enabled
+from .creative import has_creative_text
 
 ProgressCallback = Callable[[float, str], None]
 
@@ -48,6 +50,7 @@ class RenderContext:
     font_asset: Asset | None
     envelope: np.ndarray
     start_time: float = 0.0
+    glyph_cache: dict = field(default_factory=dict, repr=False)
 
 
 class VideoFrameSource:
@@ -140,6 +143,8 @@ class FrameComposer:
         self.dynamic = DynamicBackground(
             ctx.width, ctx.height, style_for_background, background.get("visual", "aurora")
         )
+        self.spectrum = (SpectrumSource(ctx.audio.path, ctx.fps, ctx.start_time)
+                         if self.type == "dynamic" and self.dynamic.visual == "equalizer" and ctx.audio else None)
         timing = project.get("timing") or {}
         self.bpm = float(timing.get("bpm", 0) or 0)
         self.beat_offset = float(timing.get("beatOffset", 0) or 0)
@@ -189,16 +194,23 @@ class FrameComposer:
                 top = (resized.height - self.ctx.height) // 2
                 return resized.crop((left, top, left + self.ctx.width, top + self.ctx.height))
             return self.image.copy()
-        return self.dynamic.render(t, amplitude, frame_index, pulse)
+        spectrum = self.spectrum.read(frame_index) if self.spectrum else None
+        return self.dynamic.render(t, amplitude, frame_index, pulse, spectrum)
 
     def frame(self, t: float, frame_index: int) -> Image.Image:
         frame = apply_dim(self.background_frame(t, frame_index), self.shade)
-        lyric_layer = render_text_layer(self.ctx, t)
-        if lyric_layer is not None:
-            frame = Image.alpha_composite(frame.convert("RGBA"), lyric_layer).convert("RGB")
+        rendered = render_text_tile(self.ctx, t)
+        if rendered is not None:
+            lyric, (x, y) = rendered
+            bounds = (x, y, x + lyric.width, y + lyric.height)
+            patch = Image.alpha_composite(frame.crop(bounds).convert("RGBA"), lyric)
+            frame.paste(patch.convert("RGB"), (x, y))
         return frame
 
     def close(self) -> None:
+        if self.spectrum:
+            self.spectrum.close()
+            self.spectrum = None
         if self.video_source:
             source = self.video_source
             self.video_source = None
@@ -299,15 +311,24 @@ def render_project(
         background.get("textSpace", "flat") == "scene"
         or (background.get("type") == "dynamic" and background.get("visual") == "scene3d")
         or effects_enabled(project)
+        or has_creative_text(project)
     )
     if exact_webgl:
         encoded = output_path.with_suffix(".partial.h264")
         try:
-            flat_over_webgl = background.get("textSpace", "flat") != "scene"
+            flat_over_webgl = background.get("textSpace", "flat") != "scene" and not has_creative_text(project)
             def composite_flat_frame(raw, timestamp):
-                frame = Image.frombytes("RGBA", (ctx.width, ctx.height), raw)
-                lyric = render_text_layer(ctx, timestamp)
-                return Image.alpha_composite(frame, lyric).tobytes() if lyric is not None else raw
+                tile = render_text_tile(ctx, timestamp)
+                if tile is None:
+                    return raw
+                ink, (x, y) = tile
+                pixels = np.frombuffer(raw, dtype=np.uint8).reshape(ctx.height, ctx.width, 4)
+                if not pixels.flags.writeable:
+                    pixels = pixels.copy()
+                area = pixels[y:y+ink.height, x:x+ink.width]
+                painted = Image.alpha_composite(Image.fromarray(area), ink)
+                area[:] = np.asarray(painted)
+                return memoryview(pixels).cast("B")
 
             encoded_format = render_webgl_video(
                 project,

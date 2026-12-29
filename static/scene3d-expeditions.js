@@ -77,8 +77,22 @@ export function createExpeditions(T) {
   add('millTowers',sky,new T.CylinderGeometry(.52,.8,1,8),mat(0xc4b79d),14);
   add('millCaps',sky,new T.ConeGeometry(.95,1.1,8),mat(0x786250),14);
   add('ivy',sky,new T.ConeGeometry(.35,1,5),mat(0x557749),140);
-  add('falls',sky,new T.PlaneGeometry(1,1),mat(0x99dce1,{emissive:0x497c87,emissiveIntensity:.45,
-    transparent:true,opacity:.4,side:T.DoubleSide,depthWrite:false}),28);
+  const fallClock={value:0};
+  const falls=mat(0x99dce1,{emissive:0x497c87,emissiveIntensity:.45,
+    transparent:true,opacity:.67,side:T.DoubleSide,depthWrite:false});
+  falls.onBeforeCompile=shader=>{
+    shader.uniforms.fallClock=fallClock;
+    shader.vertexShader='varying vec2 vFall;\n'+shader.vertexShader.replace('#include <uv_vertex>',
+      '#include <uv_vertex>\n vFall=uv;');
+    shader.fragmentShader='varying vec2 vFall; uniform float fallClock;\n'+shader.fragmentShader
+      .replace('#include <alphamap_fragment>',`#include <alphamap_fragment>
+        float strand=sin(vFall.x*36.+sin(vFall.y*6.+fallClock*2.)*1.6);
+        float rivulet=.5+.5*sin(vFall.y*51.+fallClock*10.+strand*3.);
+        diffuseColor.a*=smoothstep(0.,.20,vFall.x)*smoothstep(0.,.20,1.-vFall.x)
+          *smoothstep(0.,.18,vFall.y)*(.40+.29*rivulet+.26*strand);
+      `);
+  };
+  add('falls',sky,new T.PlaneGeometry(1,1),falls,28);
   const cloudMap=cloudTexture(T);
   add('mist',sky,new T.PlaneGeometry(1,1),new T.MeshBasicMaterial({color:0xe3e9e2,map:cloudMap,
     transparent:true,opacity:.75,depthWrite:false}),34);
@@ -105,7 +119,13 @@ export function createExpeditions(T) {
   add('crystals',cave,new T.ConeGeometry(1,2,5),mat(0x66d4de,{emissive:0x31848d,emissiveIntensity:.9,
     metalness:.35,roughness:.28}),210);
   add('veins',cave,new T.TorusGeometry(1,.009,4,32,Math.PI*.4),mat(0x387e78,{emissive:0x387e78,emissiveIntensity:.3}),28);
-  return {group,sky,cave,batches,dummy:new T.Object3D()};
+  // Soft pools behind crystal clusters share one instanced pass. The
+  // negative space between the cave walls stays clear for typography.
+  add('mineralGlow',cave,new T.PlaneGeometry(1,1),new T.MeshBasicMaterial({
+    map:cloudMap,color:0x5fced8,transparent:true,opacity:.28,depthWrite:false,
+    blending:T.AdditiveBlending
+  }),28);
+  return {group,sky,cave,batches,fallClock,dummy:new T.Object3D()};
 }
 
 export function updateExpeditions(T, world, {t,travel,cameraZ,direction,seed=1337,artStyle='cinematic'}) {
@@ -113,6 +133,7 @@ export function updateExpeditions(T, world, {t,travel,cameraZ,direction,seed=133
   const down=direction==='down'||direction==='dive';
   world.group.visible=up||down; world.sky.visible=up; world.cave.visible=down;
   if(!world.group.visible)return;
+  world.fallClock.value=t;
   const {batches:b,dummy:d}=world;
   const put=(name,i,x,y,z,sx,sy,sz,rx=0,ry=0,rz=0)=>{
     d.position.set(x,y,z);d.scale.set(sx,sy,sz);d.rotation.set(rx,ry,rz);d.updateMatrix();b[name].setMatrixAt(i,d.matrix);
@@ -165,6 +186,7 @@ export function updateExpeditions(T, world, {t,travel,cameraZ,direction,seed=133
       const y=wrap(r(2)*180+travel+90,180)-90,side=r(3)<.5?-1:1,x=side*(20+r(4)*45);
       put('ribs',i,x,y,z,10+r(5)*13,8+r(6)*12,5,0,.3*side,r(7)*6);
       put('veins',i,x,y,z+1,10+r(5)*13,8+r(6)*12,5,0,.3*side,r(7)*6);
+      put('mineralGlow',i,x-side*3,y+1,z+6,15+r(6)*12,9+r(5)*6,1,0,0,r(7)*.55);
       for(let j=0;j<4;j++)put('roots',i*4+j,x+(j-1.5)*3,y,z+3,7,10+r(j+10)*10,7,0,0,side*.35+Math.sin(i)*.3);
       for(let j=0;j<3;j++)put('teeth',i*3+j,x+(j-1)*3,y+8,z+4,1+r(j+13),3+r(j+15)*4,1.4,0,0,Math.PI);
     }
@@ -180,6 +202,7 @@ export function updateExpeditions(T, world, {t,travel,cameraZ,direction,seed=133
     b.ribs.material.color.set(book?0x929481:psycho?0x684d7b:0x66777d);
     b.crystals.material.color.set(psycho?0xe892fa:book?0xb4ce9b:0x66d4de);
     b.crystals.material.emissive.set(psycho?0x853aa6:book?0x667e3f:0x31848d);
+    b.mineralGlow.material.color.copy(b.crystals.material.color);
   }
-  for(const mesh of Object.values(b))mesh.instanceMatrix.needsUpdate=true;
+  for(const mesh of (up?world.sky:world.cave).children)mesh.instanceMatrix.needsUpdate=true;
 }

@@ -3,7 +3,7 @@
 const DAYLIGHT = {
   dawn: { top: 0x17152f, horizon: 0xf28775, fog: 0x6b4053, ambient: 0.62, key: 0xffb080 },
   day: { top: 0x397fc2, horizon: 0xb9dcf2, fog: 0x79a7c4, ambient: 1.05, key: 0xfff1cf },
-  sunset: { top: 0x211338, horizon: 0xf05a68, fog: 0x693044, ambient: 0.58, key: 0xff765f },
+  sunset: { top: 0x233d68, horizon: 0xf7b28a, fog: 0x96899a, ambient: 0.82, key: 0xffab7a },
   night: { top: 0x030611, horizon: 0x161329, fog: 0x100d21, ambient: 0.32, key: 0x779cff }
 };
 
@@ -108,7 +108,10 @@ function paintSky(environment, palette) {
   const ctx = environment.canvas.getContext("2d");
   const gradient = ctx.createLinearGradient(0, 0, 0, environment.canvas.height);
   gradient.addColorStop(0, `#${palette.top.getHexString()}`);
-  gradient.addColorStop(0.67, `#${palette.horizon.getHexString()}`);
+  // The equator sits halfway down the equirectangular dome. Compress the warm
+  // band towards the horizon so the upper frame retains cool atmospheric depth.
+  gradient.addColorStop(.24, `#${palette.top.getHexString()}`);
+  gradient.addColorStop(.47, `#${palette.horizon.getHexString()}`);
   gradient.addColorStop(1, `#${palette.fog.getHexString()}`);
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, environment.canvas.width, environment.canvas.height);
@@ -201,14 +204,14 @@ export function updateEnvironment(THREE, environment, context) {
     sky.children[0].material.map?.dispose();
     sky.children[0].material.map = environment.skyTexture;
   }
-  const nightWeight = state.daytime === "night" ? 1 : state.daytime === "dawn" ? 0.35 : 0;
+  const night = period => period === "night" ? 1 : period === "dawn" ? .22 : 0;
+  const dayMix=smooth(state.dayMix||0);
+  const nightWeight=night(state.daytime)*(1-dayMix)+night(state.nextDaytime||state.daytime)*dayMix;
   sky.children[1].material.opacity = nightWeight;
-  sky.children[2].visible = sky.children[3].visible = state.daytime !== "day";
+  sky.children[2].material.opacity=.55+nightWeight*.12;
+  sky.children[2].visible = sky.children[3].visible = true;
 
-  const weather = state.weather || "clear";
   const storm = levels.storm>0;
-
-  const fogRange = { clear: [30, 260], rain: [18, 170], snow: [16, 150], fog: [7, 78], storm: [9, 105], leaves: [22, 205] }[weather] || [30, 260];
   scene.fog.color.copy(palette.fog);
   scene.fog.near=30;scene.fog.far=260;
   for(const [kind,amount]of Object.entries(levels)){
@@ -220,7 +223,8 @@ export function updateEnvironment(THREE, environment, context) {
 
   const flashWave = storm && state.lightning!==false ? Math.max(0, Math.sin(t * 2.73 + 1.4) - 0.965) / 0.035*Math.min(1,levels.storm) : 0;
   const flash = Math.pow(Math.min(1, flashWave), 3);
-  ambient.color.copy(palette.horizon); ambient.intensity = palette.ambient + flash * 1.8;
+  ambient.color.copy(palette.top).lerp(palette.horizon,.62).lerp(rim.color,.16);
+  ambient.intensity = palette.ambient + flash * 1.8;
   key.color.copy(palette.key); key.intensity = 0.9 + palette.ambient * 0.45 + flash * 3;
   rim.intensity = 0.35 + nightWeight * 0.65 + flash * 2;
   travelLight.intensity += flash * 44;

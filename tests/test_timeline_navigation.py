@@ -52,7 +52,7 @@ const vm=require('node:vm'),assert=require('node:assert/strict');const handlers=
 const ctx=new Proxy({measureText:()=>({width:12}),createLinearGradient:()=>({addColorStop(){}})},{get:(o,k)=>k in o?o[k]:(()=>{})});
 const canvas={style:{},getContext:()=>ctx,addEventListener:(k,f)=>handlers[k]=f,getBoundingClientRect:()=>({left:11,top:0,width:978,height:164})};
 const host={getBoundingClientRect:()=>({width:1000,height:164})};const state={duration:120,cues:[],fps:60};
-const c={window:{addEventListener(){},devicePixelRatio:1},IS_DESKTOP_HOST:true,document:{documentElement:{}},
+const c={window:{addEventListener(){},devicePixelRatio:1,t:value=>value},IS_DESKTOP_HOST:true,document:{documentElement:{}},
  getComputedStyle:()=>({getPropertyValue:()=>'',paddingLeft:'11px',paddingRight:'11px'})};
 vm.runInNewContext(SOURCE,c);const t=c.window.VFTimeline.create({canvas,host,getState:()=>state,onView:(start,span)=>shared={start,span}});
 assert.equal(t.width,978);t.fitAll();assert.equal(t.timeToX(120),978);assert.equal(t.xToTime(978),120);

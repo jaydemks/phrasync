@@ -18,6 +18,7 @@ from .audio_analysis import analyze_audio
 from .qa import postflight_render, preflight_project
 from .renderer import render_project
 from .transcribe import TranscriptionCancelled, transcribe_audio
+from .model_download import ModelDownloadCancelled
 
 
 def _utc_now() -> str:
@@ -140,6 +141,8 @@ class JobManager:
 
         def update(value: float, message: str, details: dict[str, Any] | None = None) -> None:
             with self.lock:
+                if job.cancel_requested:
+                    return
                 job.progress = max(job.progress, min(0.84, 0.04 + float(value) * 0.80))
                 job.message = message
                 if details:
@@ -205,7 +208,7 @@ class JobManager:
                 job.phase = "complete"
                 self._save(job)
             log_event("info", "transcription", f"Completed job {job.id[:8]} on {job.device or 'unknown device'}")
-        except TranscriptionCancelled:
+        except (TranscriptionCancelled, ModelDownloadCancelled):
             with self.lock:
                 job.state = "cancelled"
                 job.message = "Transcription cancelled"

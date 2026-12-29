@@ -134,6 +134,7 @@ function lyricStyleFor3D() {
     accent: style.accentColor,
     stroke: style.strokeColor,
     strokeWidth: style.strokeWidth,
+    shadow: style.shadow,
     fontSize: style.fontSize,
     maxWidth: style.maxWidth,
     offset3DX: style.offset3DX,
@@ -141,7 +142,8 @@ function lyricStyleFor3D() {
     text3DPitch: style.text3DPitch,
     text3DYaw: style.text3DYaw,
     text3DRoll: style.text3DRoll,
-    uppercase: style.uppercase
+    uppercase: style.uppercase,
+    creative: style.creative
   };
 }
 
@@ -213,6 +215,7 @@ function updateLyricFrame(time) {
           arrive: kinetic.clamp((time - (node.word.start - flight)) / flight),
           age: Math.max(0, time - node.word.end),
           wordStart: node.word.start,
+          wordEnd: node.word.end,
           cueId: entry.cue.id,
           cueStart: entry.cue.start,
           cueEnd: entry.cue.end
@@ -232,6 +235,7 @@ function updateLyricFrame(time) {
       const dy = state.dy * strength;
       const rotate = state.rotate * strength;
       const blur = state.blur * strength;
+      node.paint = {scale,rotate,blur,glow:state.glow};
 
       el.style.opacity = state.opacity.toFixed(3);
       el.style.transform =
@@ -241,18 +245,20 @@ function updateLyricFrame(time) {
       el.style.letterSpacing = state.tracking ? `${(state.tracking * strength).toFixed(3)}em` : "";
 
       const glow = state.glow;
-      el.style.filter = blur > 0.05
-        ? `drop-shadow(var(--lyric-shadow)) blur(${blur.toFixed(2)}px)`
-        : glow > 0.02
-          ? `drop-shadow(var(--lyric-shadow)) drop-shadow(0 0 ${(glow * 0.34).toFixed(3)}em var(--lyric-accent))`
-          : "drop-shadow(var(--lyric-shadow))";
+      const filters = [];
+      if (project.style.shadow > 0) filters.push("drop-shadow(var(--lyric-shadow))");
+      if (glow > 0.02) filters.push(`drop-shadow(0 0 ${(glow * 0.34).toFixed(3)}em var(--lyric-accent))`);
+      if (blur > 0.05) filters.push(`blur(${blur.toFixed(2)}px)`);
+      el.style.filter = filters.join(" ") || "none";
     }
   }
 
   if (in3D) {
     window.VFSceneGL.get(els.glCanvas).setLyric(entries3D, lyricStyleFor3D(), time, {
       speed: sceneSpeedFor(project.background, project.background.visualIntensity),
-      spec: preset3D(spec)
+      spec: preset3D(spec),
+      creativeSignal: project.style.creative?.enabled
+        ? VFCreative.drive(project.style.creative, time+(project.timing.offset||0), project.audioAssetId ? audioAmplitude() : 0, project) : 0
     });
   } else {
     window.VFSceneGL?.get(els.glCanvas)?.clearLyric();

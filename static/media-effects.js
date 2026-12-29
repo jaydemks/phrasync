@@ -4,12 +4,26 @@
 window.VFMedia = (() => {
   const resources = new Map();
   const positive = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
+  const ease = x => x*x*(3-2*x);
+  const wrap = x => x-Math.floor(x);
+  let dustSeed, dust;
+  function dustField(seed) {
+    if (dust && seed === dustSeed) return dust;
+    dustSeed = seed;
+    let state = (seed >>> 0) || 1337;
+    const random = () => {
+      state = (Math.imul(state,1664525)+1013904223) >>> 0;
+      return state / 4294967296;
+    };
+    dust = Array.from({length:150},()=>({x:random(),y:random(),z:random(),phase:random()*Math.PI*2}));
+    return dust;
+  }
   function enabled(p = project) { return Boolean(p.background.footageEnabled); }
   function usesCanvas(p = project) {
     const fx = p.background.effects || {};
     const world=!enabled(p)&&p.background.type==="dynamic"&&p.background.visual==="scene3d";
     const weather=["rain","snow","fog","storm","leaves"];
-    return enabled(p) || (!world && typeof atmosphereActive === "function" && atmosphereActive(p.background)) || (p.background.effectClips || []).some(c=>c.enabled!==false&&(!world||!weather.includes(c.kind))) || ["bw", "pendulum", "shake", "flash", "gradient", "particles", "spectrum", "drop", "pulse", "lightLeak"].some(key => positive(fx[key]) > 0);
+    return enabled(p) || window.VFCreative?.activeBackground(p) || (!world && typeof atmosphereActive === "function" && atmosphereActive(p.background)) || (p.background.effectClips || []).some(c=>c.enabled!==false&&(!world||!weather.includes(c.kind))) || ["bw", "pendulum", "shake", "flash", "gradient", "particles", "spectrum", "drop", "pulse", "lightLeak"].some(key => positive(fx[key]) > 0);
   }
   function activeClip(time, p = project) {
     return (p.background.clips || []).filter(c => c.enabled!==false && time >= c.start && time < c.end)
@@ -36,9 +50,9 @@ window.VFMedia = (() => {
     element.addEventListener("error", () => { value.error = `Cannot decode footage: ${asset.name}`; });
     element.addEventListener(asset.kind === "video" ? "loadeddata" : "load", () => { value.ready = true; });
     if (asset.kind === "video") { element.muted = true; element.playsInline = true; element.preload = "auto"; }
-    element.src = asset.url || `/media/${encodeURIComponent(asset.id)}`;
-    // Eight visible clips (four crossfades) plus two pre-roll decoders.
-    while (resources.size > 10) {
+    element.src = asset.previewUrl || asset.url || `/media/${encodeURIComponent(asset.id)}`;
+    // Keep active crossfades and two pre-roll decoders resident.
+    while (resources.size > Math.max(10, (project.background.tracks?.length || 1) * 2 + 2)) {
       const key = resources.keys().next().value, old = resources.get(key).element;
       old.pause?.(); old.removeAttribute("src"); old.load?.(); resources.delete(key);
     }
@@ -58,6 +72,12 @@ window.VFMedia = (() => {
     if (clip.loop && video.duration > 0) return ((desired % video.duration)+video.duration)%video.duration;
     return Math.max(0, Math.min(desired, Math.max(0, video.duration - .001)));
   }
+  // Chromium truncates seeks to microseconds. At a frame boundary such as
+  // 2/30 s this can show the preceding frame. Match the packet decoder's
+  // one-microsecond tolerance without moving the editor's timeline.
+  function seekTimestamp(video, time) {
+    return Math.min(video.duration || Infinity, Math.ceil(time * 1e6) / 1e6);
+  }
   async function seekExact(video, time) {
     video.pause();
     if (Math.abs(video.currentTime - time) < .0005 && video.readyState >= 2) return;
@@ -68,21 +88,21 @@ window.VFMedia = (() => {
       const fail = () => { clean(); reject(new Error("Footage seek failed")); };
       video.addEventListener("seeked", done); video.addEventListener("error", fail);
       timer = setTimeout(() => { clean(); reject(new Error("Footage seek timed out")); }, 15000);
-      try { video.currentTime = time; } catch (error) { clean(); reject(error); }
+      try { video.currentTime = seekTimestamp(video, time); } catch (error) { clean(); reject(error); }
     });
   }
   function syncVideo(source, target, rate, playing) {
     if (!playing) {
       if (!source.paused) source.pause();
       source.playbackRate = rate;
-      if (!source.seeking && Math.abs(source.currentTime-target) > .008) source.currentTime = target;
+      if (!source.seeking && Math.abs(source.currentTime-target) > .000002) source.currentTime = seekTimestamp(source, target);
       return;
     }
     const error = target-source.currentTime;
     // Seek for discontinuities, not ordinary clock drift: frequent seeks on
     // long-GOP video repeatedly discard the decoder's work. A proportional
     // clock correction actively converges instead of accepting a fixed lag.
-    if (!source.seeking && (Math.abs(error) > .25 || (source.paused && Math.abs(error) > .015))) source.currentTime = target;
+    if (!source.seeking && (Math.abs(error) > .25 || (source.paused && Math.abs(error) > .015))) source.currentTime = seekTimestamp(source, target);
     const correction = source.seeking || Math.abs(error) < .004 ? 0 : Math.max(-.25, Math.min(.25, error*4));
     source.playbackRate = Math.max(.0625, Math.min(16, rate*(1+correction)));
     if (source.paused) source.play().catch(() => {});
@@ -114,13 +134,20 @@ window.VFMedia = (() => {
     const zoom = clip ? lerp(clip.zoomStart ?? 1, clip.zoomEnd ?? 1) : 1;
     // Cover rotated corners, so effects never expose a torn black strip.
     const overscan = Math.abs(Math.cos(angle)) + Math.abs(Math.sin(angle)) * Math.max(w / h, h / w);
-    const scale = Math.max(w / sw, h / sh) * Math.max(1, zoom) * (overscan + shake * 2) * (1 + level("drop",t,amplitude)/100);
+    const overlay = clip?.fit === "overlay";
+    const fitScale = overlay ? Math.min(w / sw, h / sh) * positive(clip.overlayScale, .3) : Math.max(w / sw, h / sh);
+    const scale = fitScale * Math.max(1, zoom) * (overscan + shake * 2) * (1 + level("drop",t,amplitude)/100);
     const dw = sw * scale, dh = sh * scale;
     const x = clip ? lerp(clip.xStart, clip.xEnd) : 0, y = clip ? lerp(clip.yStart, clip.yEnd) : 0;
-    ctx.translate(w / 2 + Math.sin(t * 83) * w * shake, h / 2 + Math.cos(t * 97) * h * shake);
+    // Two bands of hand-held motion avoid a mechanical, repeating diagonal.
+    const shakeX = .72*Math.sin(t*23.4)+.28*Math.sin(t*47.7);
+    const shakeY = .67*Math.sin(t*18.6+.7)+.33*Math.sin(t*37.2+1.9);
+    ctx.translate(w / 2 + shakeX * w * shake, h / 2 + shakeY * h * shake);
     ctx.rotate(angle);
     ctx.filter = `grayscale(${level("bw",t,amplitude) / 100}) blur(${positive(project.background.blur) * Math.min(w, h) / 1080}px) brightness(${positive(project.background.brightness, 1)})`;
-    ctx.drawImage(source, -dw / 2 + x * Math.max(0, dw - w) / 2, -dh / 2 + y * Math.max(0, dh - h) / 2, dw, dh);
+    const shiftX = overlay ? positive(clip.overlayX) * w / 2 : x * Math.max(0, dw - w) / 2;
+    const shiftY = overlay ? positive(clip.overlayY) * h / 2 : y * Math.max(0, dh - h) / 2;
+    ctx.drawImage(source, -dw / 2 + shiftX, -dh / 2 + shiftY, dw, dh);
     ctx.restore();
   }
   function level(key,t,amplitude) {
@@ -143,37 +170,63 @@ window.VFMedia = (() => {
     const fx = project.background.effects || {}, w = ctx.canvas.width, h = ctx.canvas.height;
     ctx.save();
     const light = level("pulse",t,amplitude)/100;
-    if (light > 0) { ctx.globalAlpha=light; ctx.fillStyle=fx.color1 || "#a855f7"; ctx.fillRect(0,0,w,h); }
+    if (light > 0) {
+      const wash=ctx.createLinearGradient(0,h,0,0);
+      wash.addColorStop(0,fx.color1 || "#a855f7"); wash.addColorStop(1,"transparent");
+      ctx.globalAlpha=light; ctx.fillStyle=wash; ctx.fillRect(0,0,w,h);
+    }
     if (!gradientUnderText()) drawGradient(ctx,t,amplitude);
     const leak=level("lightLeak",t,amplitude)/100;
     if (leak>0) {
-      const fill=ctx.createRadialGradient(w*(.2+.12*Math.sin(t*1.7)),h*.35,0,w*.15,h*.35,w*.9);
-      fill.addColorStop(0,fx.color1 || "#ff9b63");fill.addColorStop(1,"transparent");
-      ctx.globalAlpha=leak;ctx.fillStyle=fill;ctx.fillRect(0,0,w,h);
+      ctx.save();
+      ctx.globalCompositeOperation="screen";
+      ctx.scale(w,h);
+      const x=-.13+.14*Math.sin(t*.72), y=.48+.24*Math.cos(t*.39);
+      const fill=ctx.createRadialGradient(x,y,.01,x,y,.92);
+      fill.addColorStop(0,"#fff0ce"); fill.addColorStop(.21,fx.color1 || "#ff9b63");
+      fill.addColorStop(.48,(fx.color2 || "#ec4899")+"68");fill.addColorStop(1,"transparent");
+      ctx.globalAlpha=leak;ctx.fillStyle=fill;ctx.fillRect(0,0,1,1);
+      ctx.restore();
     }
     const flash = level("flash",t,amplitude) / 100;
     if (flash > 0) { ctx.globalAlpha = flash; ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, w, h); }
     const count = Math.round(level("particles",t,amplitude) * 1.5);
-    ctx.fillStyle = fx.color2 || "#ec4899";
-    for (let i = 0; i < count; i++) {
-      const hash = n => ((Math.sin(n * 127.1 + 311.7) * 43758.5453) % 1 + 1) % 1;
-      const x = ((hash(i + 1) + t * (.007 + hash(i + 4) * .01)) % 1) * w;
-      const y = ((hash(i + 73) - t * (.018 + hash(i + 11) * .025)) % 1 + 1) % 1 * h;
-      ctx.globalAlpha = .25 + .5 * hash(i + 6);
-      ctx.beginPath(); ctx.arc(x, y, (1 + hash(i + 2) * 2) * Math.min(w, h) / 540, 0, Math.PI * 2); ctx.fill();
+    if (count > 0) {
+      const motes=dustField(project.background.sceneSeed);
+      const unit=Math.min(w,h)/540;
+      for (let i=0;i<Math.min(count,motes.length);i++) {
+        const mote=motes[i], drift=.3+.7*mote.z;
+        const x=wrap(mote.x+t*.016*drift+.014*drift*Math.sin(t*.51+mote.phase))*w;
+        const y=wrap(mote.y-t*.034*drift+.009*Math.sin(t*.27+mote.phase))*h;
+        const radius=(.55+2.6*mote.z*mote.z)*unit;
+        ctx.fillStyle=i%5===0 ? "#fff3dd" : (fx.color2 || "#ec4899");
+        ctx.globalAlpha=(.18+.48*mote.z)*(.8+.2*Math.sin(t*.83+mote.phase));
+        ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.fill();
+        if(mote.z>.83) {
+          ctx.globalAlpha*=.18;
+          ctx.beginPath();ctx.arc(x,y,radius*2.7,0,Math.PI*2);ctx.fill();
+        }
+      }
     }
     const spectrumIntensity=level("spectrum",t,amplitude);
     if (spectrumIntensity > 0) {
       const spectrum = window.__vfExportSpectrum || spectrumSnapshot() || [];
       const bins = Math.min(64, spectrum.length), base = h * .94;
       ctx.globalAlpha = .9; ctx.strokeStyle = fx.color1 || "#a855f7";
-      ctx.lineWidth = Math.max(1, Math.min(w, h) / 270); ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = ctx.lineWidth * 3;
+      ctx.lineWidth = Math.max(1, Math.min(w, h) / 270); ctx.lineJoin="round"; ctx.lineCap="round";
+      const ink=ctx.createLinearGradient(w*.04,0,w*.96,0);
+      ink.addColorStop(0,fx.color1 || "#a855f7"); ink.addColorStop(1,fx.color2 || "#ec4899");
+      ctx.shadowColor=fx.color1 || "#a855f7"; ctx.shadowBlur=ctx.lineWidth*2; ctx.strokeStyle=ink;
+      let prevX=w*.04,prevY=base;
       ctx.beginPath();
       for (let i = 0; i <= bins; i++) {
         const x = w * (.04 + .92 * i / Math.max(1, bins));
         const y = base - Math.max(0, spectrum[Math.min(i, bins - 1)] || 0) * h * .18 * spectrumIntensity / 100;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        if (i === 0) ctx.moveTo(x,y);
+        else ctx.quadraticCurveTo(prevX,prevY,(prevX+x)/2,(prevY+y)/2);
+        prevX=x; prevY=y;
       }
+      ctx.lineTo(prevX,prevY);
       ctx.stroke();
     }
     ctx.restore();
@@ -182,7 +235,12 @@ window.VFMedia = (() => {
     const bg = project.background;
     if (bg.type === "image") return els.backgroundImage;
     if (bg.type === "video") return els.backgroundVideo;
-    return bg.visual === "scene3d" ? (window.__vfExportMode && window.__vfExportGLSnapshot || els.glCanvas) : els.visualCanvas;
+    if (bg.visual !== "scene3d") return els.visualCanvas;
+    if (window.VFCreative?.activeBackground(project) && bg.textSpace === "scene") {
+      const plate = window.VFSceneGL?.get(els.glCanvas)?.worldPlate;
+      if (plate) return plate;
+    }
+    return window.__vfExportMode && window.__vfExportGLSnapshot || els.glCanvas;
   }
   const browserDecode = new Set();
   async function exportVideo(video, time, key) {
@@ -232,7 +290,7 @@ window.VFMedia = (() => {
     const leave=clip.fadeOut > 0 ? Math.min(1,(clip.end-t)/Math.min(clip.fadeOut,duration)) : 1;
     ctx.save(); ctx.globalAlpha=positive(clip.opacity,1)*leave;
     if (clip.transition === "wipe") { ctx.beginPath(); ctx.rect(0,0,ctx.canvas.width*enter,ctx.canvas.height); ctx.clip(); }
-    else if (clip.transition === "slide") ctx.translate(ctx.canvas.width*(1-enter),0);
+    else if (clip.transition === "slide") ctx.translate(ctx.canvas.width*(1-ease(enter)),0);
     else if (clip.transition !== "cut") ctx.globalAlpha*=enter;
     drawBase(ctx,source,clip,t,amplitude,false); ctx.restore();
   }
@@ -240,7 +298,8 @@ window.VFMedia = (() => {
     const canvas = document.getElementById("footageCanvas"), overlay = document.getElementById("effectsCanvas");
     const use = usesCanvas(); canvas.hidden = !use; overlay.hidden = !use;
     const world = !enabled() && project.background.type === "dynamic" && project.background.visual === "scene3d";
-    els.glCanvas.style.opacity = use && world ? "0" : "";
+    const splitWorld = world && project.background.textSpace === "scene" && window.VFCreative?.activeBackground(project);
+    els.glCanvas.style.opacity = use && world && !splitWorld ? "0" : "";
     const status = document.getElementById("footagePreviewStatus"); if (status) status.hidden = true;
     if (!use) { for (const value of resources.values()) value.element.pause?.(); return; }
     const rect = els.stage.getBoundingClientRect();
@@ -283,6 +342,7 @@ window.VFMedia = (() => {
     }
     else drawBase(baseCtx,source,clip,t,amplitude);
     if (gradientUnderText()) drawGradient(baseCtx,t,amplitude);
+    window.VFCreative?.background(baseCtx,t,amplitude,project);
     const ctx = overlay.getContext("2d"); ctx.clearRect(0, 0, width, height); drawOverlay(ctx, t, amplitude);
   }
   return { enabled, usesCanvas, activeClip, preview, exportBase, drawOverlay, drawGradient, gradientUnderText, sourceTime, preload: resource, syncVideo };

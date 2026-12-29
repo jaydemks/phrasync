@@ -1,0 +1,9 @@
+Phrasync 0.5.3
+
+Taglia video e audio prima del montaggio. Trascina IN e OUT sulla timeline della sorgente, usa I e O oppure inserisci i tempi precisi. Le miniature mostrano la parte del video da conservare. Corretto un problema di precisione dell’anteprima verso la fine dei video lunghi.
+
+Importa file MOV e organizza fino a otto tracce. Trascina le clip da Studio, posiziona loghi trasparenti e copertine e attiva il taglio automatico delle sovrapposizioni.
+
+Genera un look casuale con livelli visivi ed effetti modificabili in timeline. Combina nuove animazioni del testo, shader e movimenti 3D con sfondi che reagiscono alla musica.
+
+Il menu Vista permette di nascondere i pannelli. La timeline è più facile da navigare e i progetti conservano proporzioni e fotogrammi al secondo. L’export MP4 mantiene ombre e bagliori, migliora i bordi del testo ed è più rapido nei progetti 4K provati. Interrompere la trascrizione ferma anche il download del modello.

@@ -42,19 +42,16 @@ class DynamicBackground:
         self.primary = np.array(hex_color(style.get("backgroundColor"), (8, 8, 18)), dtype=np.float32)
         self.accent = np.array(hex_color(style.get("accentColor"), (223, 92, 255)), dtype=np.float32)
         self.secondary = np.array(hex_color(style.get("secondaryColor"), (92, 215, 255)), dtype=np.float32)
+        self.accent2 = np.array(hex_color(style.get("accentColor2"), (186, 83, 255)), dtype=np.float32)
         y, x = np.mgrid[0 : self.low_height, 0 : self.low_width]
         self.x = x.astype(np.float32) / max(1, self.low_width - 1)
         self.y = y.astype(np.float32) / max(1, self.low_height - 1)
-        rng = np.random.default_rng(6127)
-        count = max(40, int((self.low_width * self.low_height) / 9000))
-        self.particles = np.column_stack(
-            (
-                rng.random(count),
-                rng.random(count),
-                rng.uniform(0.15, 0.65, count),
-                rng.uniform(0.5, 2.2, count),
-            )
-        )
+        seed = int(style.get("sceneSeed") or 1337)
+        self.seed_phase = (seed % 97) * .064
+        def keyed(index: int) -> float:
+            return (math.sin(index * 127.1 + seed) * 43758.5453) % 1
+        self.particles = [(keyed(i*5+1), keyed(i*5+2), .5+keyed(i*5+3)*2.2,
+                           .15+keyed(i*5+4)*.55, keyed(i*5+5)*math.tau) for i in range(84)]
 
     @staticmethod
     def _mix_color(a: tuple[int, int, int], b: tuple[int, int, int], amount: float) -> tuple[int, int, int]:
@@ -191,77 +188,113 @@ class DynamicBackground:
         base[:] = self.primary
         # The beat swells the blobs, which is what makes the field feel scored
         # to the track rather than idly drifting.
-        swell = 1.0 + 0.26 * pulse
+        swell = 1.0 + 0.13 * pulse
         centers = [
-            (0.18 + 0.13 * math.sin(t * 0.31), 0.24 + 0.19 * math.cos(t * 0.23), self.accent, 0.26, 0.95),
-            (0.79 + 0.14 * math.cos(t * 0.27), 0.40 + 0.17 * math.sin(t * 0.19), self.secondary, 0.32, 0.82),
-            (0.48 + 0.21 * math.sin(t * 0.17), 0.82 + 0.11 * math.cos(t * 0.29), self.accent, 0.36, 0.72),
-            (0.62 + 0.17 * math.cos(t * 0.21), 0.16 + 0.12 * math.sin(t * 0.25), self.secondary, 0.24, 0.58),
+            (.18+.13*math.sin(t*.31), .24+.17*math.cos(t*.23), self.accent, .95),
+            (.79+.12*math.cos(t*.27), .40+.15*math.sin(t*.18), self.secondary, .82),
+            (.48+.19*math.sin(t*.16), .84+.09*math.cos(t*.29), self.accent2, .72),
+            (.62+.16*math.cos(t*.21), .16+.11*math.sin(t*.25), self.secondary, .58),
         ]
-        for cx, cy, color, sigma, strength in centers:
-            distance = ((self.x - cx) ** 2 + (self.y - cy) ** 2) / max(0.01, sigma * swell)
-            glow = np.exp(-distance * 3.2)[..., None]
-            # Blend toward the colour rather than adding to it: additive light
-            # washes overlapping blobs out to pastel and kills lyric contrast.
-            weight = np.clip(glow * strength * (0.34 + intensity * 0.42) * (1.0 + 0.18 * pulse), 0, 1)
-            base = base * (1.0 - weight) + color * weight
-            base += (glow**3) * color * 0.18 * intensity
-        vignette = 1.0 - 0.46 * ((self.x - 0.5) ** 2 + (self.y - 0.5) ** 2)
-        base *= np.clip(vignette[..., None], 0.58, 1.0)
+        side=max(self.width,self.height)
+        for cx,cy,color,strength in centers:
+            distance=np.hypot((self.x-cx)*(self.width/side),(self.y-cy)*(self.height/side))/((.40+intensity*.16)*swell)
+            falloff=np.maximum(0,np.maximum(1.-1.2*distance,.34*(1.-distance)/.45))
+            alpha=min(.60,(.15+intensity*.26)*strength*(1.+.18*pulse))
+            base+=(255-base)*(color/255)*(alpha*falloff[...,None])
+        inner=min(self.width,self.height)*.22
+        radial=np.hypot((self.x-.5)*self.width,(self.y-.5)*self.height)
+        base *= 1.-.46*np.clip((radial-inner)/(side*.78-inner),0,1)[...,None]
         return np.clip(base, 0, 255).astype(np.uint8)
 
+    def _curtains(self, image: Image.Image, t: float) -> None:
+        draw = ImageDraw.Draw(image, "RGBA")
+        for band, color in enumerate([self.accent, self.secondary, self.accent2]):
+            top, bottom = [], []
+            for i in range(65):
+                x = i / 64
+                bend = x*6.4 + self.seed_phase + band*.68 + t*.16
+                edge = .235 + .060*band + .105*math.sin(bend) + .031*math.sin(bend*2.7-t*.19)
+                length = .055 + .070*(.5+.5*math.cos(bend*1.6+band))
+                top.append((x*self.low_width, (edge-length)*self.low_height))
+                bottom.append((x*self.low_width, edge*self.low_height))
+            rgb = tuple(int(v) for v in color)
+            draw.polygon(bottom+top[::-1], fill=(*rgb, 22))
+            draw.line(bottom, fill=(*rgb, 84), width=max(1, round(self.low_height*.0025)))
+
     def render(
-        self, t: float, amplitude: float, frame_index: int, pulse: float = 0.0
+        self, t: float, amplitude: float, frame_index: int, pulse: float = 0.0,
+        spectrum: list[float] | None = None,
     ) -> Image.Image:
         intensity = float(self.style.get("visualIntensity", 0.9))
         pulse = max(pulse, amplitude * 0.8)
         if self.visual in {"scene", "scene3d"}:
             image = self._odyssey_frame(t, pulse)
         elif self.visual == "particles":
-            arr = self._aurora_array(t * 0.4, intensity * 0.6, pulse)
+            arr = self._aurora_array(t, intensity, pulse)
             image = Image.fromarray(arr, "RGB")
             draw = ImageDraw.Draw(image, "RGBA")
-            for px, py, speed, radius in self.particles:
-                x = int(((px + t * speed * 0.018) % 1.05) * self.low_width)
-                y = int(((py - t * speed * 0.012) % 1.05) * self.low_height)
-                r = radius * (0.9 + amplitude * 1.8 + pulse * 0.7)
-                color = tuple(int(v) for v in self.accent) + (int(120 + amplitude * 120),)
+            for px, py, radius, speed, phase in self.particles:
+                x = ((px+t*.041*speed*(.35+intensity)) % 1)*self.low_width
+                y = ((py-t*.021*speed+math.sin(t*.38+phase)*.012) % 1)*self.low_height
+                r = min(self.low_width,self.low_height)/540*radius*(.65+.35*math.sin(t*1.2+phase))*(1+amplitude+pulse*.5)
+                rgb = tuple(int(v) for v in (self.accent if speed>.48 else self.secondary))
+                if speed>.48:
+                    draw.line((x-r*4,y+r*1.3,x,y),fill=(*rgb,72),width=max(1,round(r*.7)))
+                color = (*rgb, round(255*min(.96,.30+amplitude*.55+pulse*.16)))
                 draw.ellipse((x - r, y - r, x + r, y + r), fill=color)
         elif self.visual == "grid":
-            arr = self._aurora_array(t * 0.18, intensity * 0.45, pulse)
-            image = Image.fromarray(arr, "RGB")
+            image = Image.new("RGB",(self.low_width,self.low_height),tuple(int(v) for v in self.primary))
             draw = ImageDraw.Draw(image, "RGBA")
             horizon = int(self.low_height * 0.58)
-            color = tuple(int(v) for v in self.accent) + (int(min(255, 150 + pulse * 80)),)
+            for ridge in range(2):
+                points = [(0,horizon)]
+                for i in range(81):
+                    x = i/80
+                    theta = x*(9+ridge*3)+self.seed_phase+t*(.030+ridge*.015)
+                    peak = .035+.09*abs(math.sin(theta)+.31*math.sin(theta*3.1))
+                    points.append((x*self.low_width,horizon-self.low_height*peak*(1-.38*ridge)))
+                draw.polygon([*points,(self.low_width,horizon)],fill=(*map(int,self.secondary),26 if ridge else 18))
+            color = tuple(int(v) for v in self.accent) + (int(min(255, 110 + pulse * 80)),)
             center = self.low_width / 2
-            for i in range(-12, 13):
-                bottom_x = center + i * self.low_width / 12
+            for i in range(-14, 15):
+                bottom_x = center + i * self.low_width / 13
                 draw.line((center, horizon, bottom_x, self.low_height), fill=color, width=1)
-            phase = (t * 0.55) % 1.0
-            for row in range(18):
-                z = (row + phase) / 18
+            phase = (t * 0.6) % 1.0
+            for row in range(20):
+                z = (row + phase) / 20
                 y = horizon + int((z**2) * (self.low_height - horizon))
-                alpha = int(50 + z * 150)
+                alpha = int(color[3]*(.26+z*.62))
                 draw.line((0, y, self.low_width, y), fill=(*color[:3], alpha), width=1)
+            glow_rows=max(2,round(self.low_height*.18))
+            for row in range(glow_rows):
+                y=round(horizon-self.low_height*.08)+row
+                alpha=round(136*(1-abs(2*row/(glow_rows-1)-1)))
+                draw.line((0,y,self.low_width,y),fill=(*color[:3],alpha))
         else:
             arr = self._aurora_array(t, intensity, pulse)
             image = Image.fromarray(arr, "RGB")
+            if self.visual == "aurora":
+                self._curtains(image,t)
             if self.visual == "equalizer":
                 draw = ImageDraw.Draw(image, "RGBA")
-                bars = 36
-                gap = max(2, self.low_width // 240)
-                bar_width = max(2, (self.low_width - gap * (bars - 1)) // bars)
+                bars = 40
+                gap = self.low_width * .004
+                bar_width = max(2, (self.low_width*.78 - gap * (bars - 1)) / bars)
                 total_width = bars * bar_width + (bars - 1) * gap
                 x0 = (self.low_width - total_width) // 2
-                base_y = int(self.low_height * 0.90)
+                base_y = int(self.low_height * 0.91)
                 for index in range(bars):
-                    wave = 0.32 + 0.68 * abs(math.sin(index * 0.63 + t * 3.1))
-                    value = clamp((amplitude * 1.1 + wave * 0.26) * (1 + pulse * 0.22))
-                    height = int((self.low_height * 0.32) * value)
-                    alpha = int(110 + value * 145)
+                    freq=spectrum[min(len(spectrum)-1,3+index*2)] if spectrum else .15+.12*abs(math.sin(index*.67+t*3))
+                    value=max(.05,freq*(.62+intensity*.95)*(1+pulse*.22))
+                    height = int((self.low_height * 0.34) * value)
+                    alpha = min(255,int(110 + value * 145))
                     color = tuple(int(v) for v in (self.accent * (0.6 + 0.4 * index / bars))) + (alpha,)
                     x = x0 + index * (bar_width + gap)
                     draw.rounded_rectangle((x, base_y - height, x + bar_width, base_y), radius=bar_width // 2, fill=color)
+                    peak_y=base_y-height-self.low_height*.009
+                    draw.rectangle((x,peak_y,x+bar_width,peak_y+max(1,self.low_height*.002)),fill=(*map(int,self.accent),172))
+                    reflection_y=base_y+self.low_height*.006
+                    draw.rectangle((x,reflection_y,x+bar_width,reflection_y+min(self.low_height*.052,height*.20)),fill=(*map(int,self.accent2),33))
 
         # Low-cost film grain at the generator resolution.
         grain_amount = float(self.style.get("grain", 0.14))

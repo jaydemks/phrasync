@@ -37,10 +37,16 @@ class Asset:
     def url(self) -> str:
         return f"/media/{self.id}"
 
+    @property
+    def preview_path(self) -> Path:
+        return Path(self.path).with_suffix(".preview.mp4")
+
     def public(self) -> dict:
         data = asdict(self)
         data.pop("path", None)
         data["url"] = self.url
+        if self.kind == "video" and self.extension == ".mov" and self.preview_path.is_file():
+            data["previewUrl"] = f"/media/{self.preview_path.name}"
         return data
 
 
@@ -231,5 +237,7 @@ def delete_asset(asset_id: str) -> bool:
     if not asset:
         return False
     Path(asset.path).unlink(missing_ok=True)
+    if asset.kind == "video" and asset.extension == ".mov":
+        asset.preview_path.unlink(missing_ok=True)
     _metadata_path(asset.id).unlink(missing_ok=True)
     return True

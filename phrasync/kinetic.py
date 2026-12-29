@@ -274,6 +274,19 @@ def word_state(
         ramp = ease_out_cubic(clamp((t - start) / 0.09))
         state.fill = p if spec.active == "wipe" else ramp
         attack = 1 - ease_out_quint(clamp((t - start) / 0.16))
+        attack_t = clamp((t-start)/min(.24, max(.06,(end-start)*.65)))
+        settle = math.sin(math.pi*attack_t) * (1-attack_t)**2
+        side = -1 if word.get("index", 0) % 2 else 1
+        if spec.id == "bold-stack":
+            state.dx += .24 * side * settle
+            state.rotate += 3.7 * side * settle
+        elif spec.id == "cascade":
+            state.dy -= .30 * settle
+        elif spec.id == "kinetic-slam":
+            state.dy += .19 * settle
+            state.rotate -= 2.6 * side * settle
+        elif spec.id == "focus-word":
+            state.dx -= .17 * side * settle
         if spec.active == "accent":
             state.scale *= 1 + 0.09 * attack
             state.weight_boost = 1.0
@@ -340,14 +353,17 @@ def word_state(
         state.dy += math.sin(angle)*radius
         state.scale *= .25+.75*ease_out_cubic(progress)
         state.rotate += (1-progress)*-35
-    elif spec.id == "constellation" and state.role != "active":
+    elif spec.id == "constellation":
         index = word.get("index", 0)
         phase = (index+1)*2.399963 + cue_start*.17
-        state.dx += math.cos(phase)*(2.2+(index%3)*.8)
-        state.dy += math.sin(phase)*(1.2+(index%2)*.7)
-        state.scale *= .32+(index%3)*.07
-        state.opacity *= .5
-        state.rotate = math.sin(phase)*12
+        before = 1-clamp((t-start)/min(.16,max(.055,(end-start)*.35)))
+        after = clamp((t-end)/.24)
+        spread = max(before**3,after*after*(3-2*after))
+        state.dx += math.cos(phase)*(2.2+(index%3)*.8)*spread
+        state.dy += math.sin(phase)*(1.2+(index%2)*.7)*spread
+        state.scale *= 1-(.68-(index%3)*.07)*spread
+        state.opacity *= 1-.5*spread
+        state.rotate += math.sin(phase)*12*spread
     state.opacity = clamp(state.opacity)
     return state
 

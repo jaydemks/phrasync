@@ -1,22 +1,8 @@
 "use strict";
 
-function initParticles(width, height) {
-  const key = `${width}x${height}:${project.background.sceneSeed || 1337}`;
-  if (key === lastParticleSize && particles.length) return;
-  lastParticleSize = key;
-  const count = Math.max(35, Math.round(width * height / 11000));
-  const rand = n => { const x=Math.sin(n*127.1+(project.background.sceneSeed||1337))*43758.5453; return x-Math.floor(x); };
-  particles = Array.from({ length: count }, (_,i) => ({
-    x: rand(i*5+1) * width,
-    y: rand(i*5+2) * height,
-    r: .5 + rand(i*5+3) * 2.2,
-    speed: .15 + rand(i*5+4) * .55,
-    phase: rand(i*5+5) * Math.PI * 2
-  }));
-}
 function audioAmplitude() {
   if (Number.isFinite(window.__vfExportAmplitude)) return window.__vfExportAmplitude;
-  if (!analyser || !frequencyData) return .18 + .08 * Math.sin(performance.now() / 350);
+  if (!project.audio || !analyser || !frequencyData) return 0;
   analyser.getByteFrequencyData(frequencyData);
   let sum = 0;
   const end = Math.min(70, frequencyData.length);
@@ -138,6 +124,7 @@ function drawDynamicVisual(now) {
   const intensity = bg.visualIntensity;
   const amplitude = audioAmplitude();
   const pulse = Math.max(beatValue(lyricTime()), amplitude * 0.8);
+  const seedPhase = ((bg.sceneSeed ?? 1337) % 97) * .064;
   if (!els.glCanvas.hidden && !glLayerNeeded()) {
     els.glCanvas.hidden = true;
   }
@@ -195,15 +182,46 @@ function drawDynamicVisual(now) {
 
   if (bg.visual === "aurora" || bg.visual === "equalizer" || bg.visual === "particles") aurora();
 
-  if (bg.visual === "particles") {
+  if (bg.visual === "aurora") {
+    // Three folded curtains taper into the edge of frame. Keep the centre
+    // quieter for lyrics, and paint bounded paths rather than per-pixel noise.
+    ctx.save();
+    ctx.globalCompositeOperation="screen";
+    for (let band=0;band<3;band++) {
+      const color=[project.style.accentColor,bg.secondaryColor,project.style.accentColor2][band];
+      const bottom=[],top=[];
+      for (let i=0;i<=64;i++) {
+        const x=i/64;
+        const bend=x*6.4+seedPhase+band*.68+t*.16;
+        const edge=.235+.060*band+.105*Math.sin(bend)+.031*Math.sin(bend*2.7-t*.19);
+        const length=.055+.070*(.5+.5*Math.cos(bend*1.6+band));
+        bottom.push([x*width,edge*height]);
+        top.push([x*width,(edge-length)*height]);
+      }
+      const path=points=>{ctx.beginPath();ctx.moveTo(...points[0]);for(let i=1;i<points.length;i++)ctx.lineTo(...points[i]);};
+      const glow=ctx.createLinearGradient(0,height*.09,0,height*.39);
+      glow.addColorStop(0,color+"00");glow.addColorStop(.72,color+"2d");glow.addColorStop(1,color+"08");
+      path(bottom.concat(top.reverse()));ctx.closePath();ctx.fillStyle=glow;ctx.fill();
+      path(bottom);ctx.lineWidth=Math.max(1,height*.0025);ctx.strokeStyle=color+"54";ctx.stroke();
+    }
+    ctx.restore();
+  } else if (bg.visual === "particles") {
     ctx.globalCompositeOperation = "screen";
+    const unit=Math.min(width,height)/540;
+    const intensityByte=Math.round(255*Math.min(.96,.30+amplitude*.55+pulse*.16)).toString(16).padStart(2,"0");
     for (const particle of particles) {
-      const px = (particle.x+t*60*particle.speed*(.35+intensity))%width;
-      const py = ((particle.y-t*60*particle.speed*.23)%height+height)%height;
+      const px = (particle.x+t*width*.041*particle.speed*(.35+intensity))%width;
+      const py = ((particle.y-t*height*.021*particle.speed+Math.sin(t*.38+particle.phase)*height*.012)%height+height)%height;
       const twinkle = .65 + .35 * Math.sin(t * 1.2 + particle.phase);
+      const radius=unit*particle.r*twinkle*(1+amplitude+pulse*.5);
+      const tint=particle.speed>.48 ? project.style.accentColor : bg.secondaryColor;
+      if(particle.speed>.48) {
+        ctx.strokeStyle=tint+"48";ctx.lineWidth=Math.max(.5,radius*.7);
+        ctx.beginPath();ctx.moveTo(px-radius*4,py+radius*1.3);ctx.lineTo(px,py);ctx.stroke();
+      }
       ctx.beginPath();
-      ctx.fillStyle = `rgba(227,132,255,${.30 + amplitude * .55 + pulse * .16})`;
-      ctx.arc(px, py, particle.r * twinkle * (1 + amplitude + pulse * .5), 0, Math.PI * 2);
+      ctx.fillStyle = tint+intensityByte;
+      ctx.arc(px, py, radius, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalCompositeOperation = "source-over";
@@ -227,11 +245,26 @@ function drawDynamicVisual(now) {
       if (ctx.roundRect) ctx.roundRect(left + i * (barWidth + gap), base - barHeight, barWidth, barHeight, barWidth/2);
       else ctx.rect(left + i * (barWidth + gap), base - barHeight, barWidth, barHeight);
       ctx.fill();
+      ctx.fillStyle=project.style.accentColor+"ac";
+      ctx.fillRect(left+i*(barWidth+gap),base-barHeight-height*.009,barWidth,Math.max(1,height*.002));
+      ctx.fillStyle=project.style.accentColor2+"21";
+      ctx.fillRect(left+i*(barWidth+gap),base+height*.006,barWidth,Math.min(height*.052,barHeight*.20));
     }
   } else if (bg.visual === "grid") {
     const horizon = height * .58;
     const center = width / 2;
     const color = project.style.accentColor;
+    for (let ridge=0;ridge<2;ridge++) {
+      ctx.beginPath();ctx.moveTo(0,horizon);
+      for (let i=0;i<=80;i++) {
+        const x=i/80;
+        const theta=x*(9+ridge*3)+seedPhase+t*(.030+ridge*.015);
+        const peak=.035+.09*Math.abs(Math.sin(theta)+.31*Math.sin(theta*3.1));
+        ctx.lineTo(x*width,horizon-height*peak*(1-.38*ridge));
+      }
+      ctx.lineTo(width,horizon);ctx.closePath();
+      ctx.fillStyle=bg.secondaryColor+(ridge?"1a":"12");ctx.fill();
+    }
     ctx.strokeStyle = `${color}${Math.round(Math.min(255, 110 + pulse * 80)).toString(16).padStart(2,"0")}`;
     ctx.lineWidth = Math.max(1, width / 760) * (1 + pulse * .3);
     for (let i = -14; i <= 14; i++) {
@@ -317,8 +350,11 @@ window.VFExport = {
     else scene = prepareWebGLOverlay(lyricT);
     // setLyric intentionally creates only four slabs per UI frame. During an
     // offline export we can finish the current phrase before encoding it.
-    renderLyric(false);
-    for (let pass = 0; pass < 12; pass += 1) updateLyricFrame(lyricT);
+    if (bg.textSpace === "scene" || VFCreative.activeText(project)) {
+      renderLyric(false);
+      const passes = bg.textSpace === "scene" ? 12 : 1;
+      for (let pass = 0; pass < passes; pass += 1) updateLyricFrame(lyricT);
+    }
     scene?.render();
     // Copy WebGL pixels before awaiting media loads/seeks: Chromium may clear
     // its drawing buffer when the async task yields to the compositor.
@@ -332,7 +368,7 @@ window.VFExport = {
       snapshot.drawImage(els.glCanvas, 0, 0);
       window.__vfExportGLSnapshot = this.glSnapshot;
     }
-    if (world && !VFMedia.usesCanvas()) return { width: els.glCanvas.width, height: els.glCanvas.height };
+    if (world && !VFMedia.usesCanvas() && !VFCreative.activeText(project)) return { width: els.glCanvas.width, height: els.glCanvas.height };
 
     const canvas = this.output;
     const ctx = canvas.getContext("2d", { alpha: false });
@@ -341,20 +377,24 @@ window.VFExport = {
     // The shared media loader waits for actual pixels and seeks exactly. The
     // hidden preview elements need not have a source in a headless export.
     if (VFMedia.usesCanvas() || bg.type === "image" || bg.type === "video") await VFMedia.exportBase(ctx, virtualTime, amplitude);
-    else if (bg.type === "dynamic") ctx.drawImage(els.visualCanvas, 0, 0, canvas.width, canvas.height);
+    else if (bg.type === "dynamic") ctx.drawImage(world ? els.glCanvas : els.visualCanvas, 0, 0, canvas.width, canvas.height);
     if (VFMedia.usesCanvas() && VFMedia.gradientUnderText()) VFMedia.drawGradient(ctx,virtualTime,amplitude);
+    VFCreative.background(ctx,virtualTime,amplitude,project);
     const shade = Math.max(0, Math.min(0.92, Number(bg.shade) || 0));
     if (shade) {
       ctx.fillStyle = `rgba(0,0,0,${shade})`;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
-    if (!world && glLayerNeeded()) ctx.drawImage(this.glSnapshot, 0, 0, canvas.width, canvas.height);
+    if ((!world || (bg.textSpace === "scene" && VFCreative.activeBackground(project))) && glLayerNeeded()) {
+      ctx.drawImage(this.glSnapshot, 0, 0, canvas.width, canvas.height);
+    }
     if (VFMedia.usesCanvas()) VFMedia.drawOverlay(ctx, virtualTime, amplitude);
+    VFCreativeText.draw(ctx,virtualTime,project);
     return { width: canvas.width, height: canvas.height };
   },
 
   canvas() {
     const bg = project.background;
-    return bg.type === "dynamic" && bg.visual === "scene3d" && !VFMedia.enabled() && !VFMedia.usesCanvas() ? els.glCanvas : this.output;
+    return bg.type === "dynamic" && bg.visual === "scene3d" && !VFMedia.enabled() && !VFMedia.usesCanvas() && !VFCreative.activeText(project) ? els.glCanvas : this.output;
   }
 };

@@ -21,6 +21,13 @@
           <button type="button" data-open-credits>Credits &amp; supporters</button>
           <small>Ctrl+N · Ctrl+O · Ctrl+S</small>
         </nav></details>
+        <details id="viewMenu" class="project-menu view-menu"><summary>View</summary><nav aria-label="Workspace panels">
+          <label><input type="checkbox" data-view="studioPanel" checked><span>Studio</span></label>
+          <label><input type="checkbox" data-view="previewPanel" checked><span>Preview</span></label>
+          <label><input type="checkbox" data-view="lyricsPanel" checked><span>Text editor</span></label>
+          <label><input type="checkbox" data-view="timelineDock" checked><span>Timeline</span></label>
+          <button type="button" id="showAllPanels">Show all panels</button>
+        </nav></details>
       </div>
       <label class="project-name"><span>Project</span><input id="projectTitle" value="Untitled lyric video" maxlength="80" /></label>
       <div class="top-actions">
@@ -50,7 +57,7 @@
         </div>
 
         <details open>
-          <summary data-section="assets" style="--section-tint: #5cd7ff"><span class="section-mark" aria-hidden="true">◈</span><span class="section-name">Assets</span></summary>
+          <summary data-section="assets"><span class="section-mark" aria-hidden="true">◈</span><span class="section-name">Assets</span></summary>
           <div class="section-body">
             <input class="visually-hidden" id="audioInput" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus" />
             <button class="asset-tile" id="audioPick" type="button">
@@ -58,6 +65,7 @@
               <span><strong id="audioName">Add song</strong><small id="audioHint">WAV, MP3, FLAC, M4A…</small></span>
               <em>Choose</em>
             </button>
+            <button id="audioTrim" class="button secondary wide" type="button" hidden>Trim audio source</button>
 
             <label class="field-label">Background</label>
             <div class="segmented" id="backgroundType">
@@ -196,7 +204,7 @@
             <details id="footageSection" class="footage-panel">
               <summary>Footage & effects</summary>
               <label class="toggle-row"><input id="footageEnable" type="checkbox" /><span>Use footage timeline</span></label>
-              <input id="footageInput" class="visually-hidden" type="file" accept="image/*,video/mp4,video/webm,.mp4,.webm" multiple />
+              <input id="footageInput" class="visually-hidden" type="file" accept="image/*,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" multiple />
               <button id="footageAdd" class="button wide" type="button">Add images / videos</button>
               <div class="footage-actions"><button id="addVisualClip" type="button">Add current visual to bin</button><button id="addVisualTrack" type="button">Add background track</button></div>
               <div id="backgroundTrackManager" class="background-track-manager" aria-label="Background tracks"></div>
@@ -209,11 +217,14 @@
               <div id="footageClipEditor" class="two-columns" hidden></div>
               <div id="clipLayerSettings" class="two-columns" hidden>
                 <label class="field"><span>Track</span><select id="clipTrack"></select></label>
+                <label class="field"><span>Placement</span><select id="clipFit"><option value="cover">Fill frame</option><option value="overlay">Overlay</option></select></label>
                 <label class="toggle-row"><input id="clipLoop" type="checkbox" /><span>Loop video</span></label>
                 <label class="toggle-row"><input id="clipEnabled" type="checkbox" /><span>Enabled</span></label>
                 <label class="field"><span>Transition</span><select id="clipTransition"><option value="cut">Cut</option><option value="fade">Crossfade</option><option value="wipe">Wipe</option><option value="slide">Slide</option></select></label>
               </div>
-              <p class="microcopy">Pan uses -1 to +1. Zoom above 1 creates space for panning. Gaps show the background color; overlapping clips use the latest start.</p>
+              <div id="clipOverlaySettings" class="two-columns" hidden></div>
+              <label class="toggle-row"><input id="footageAutoTrim" type="checkbox" checked /><span>Auto-trim overlaps on the same track</span></label>
+              <p class="microcopy">For a transition, set it on the incoming clip before extending it over the previous one.</p>
               <div id="footageEffects" class="two-columns"></div>
               <label class="field"><span>Effect trigger</span><select id="fxTrigger"><option value="beat">Beat grid</option><option value="transient">Detected audio transients</option></select></label>
               <details><summary>Global effect timing</summary><div id="globalEffectTiming" class="two-columns"></div></details>
@@ -225,6 +236,29 @@
                 <div class="footage-actions"><button id="effectDuplicate" type="button">Duplicate effect</button><button id="effectRemove" type="button">Remove effect</button></div>
               </details>
               <p class="microcopy">Flash warning: bright flashes can affect photosensitive viewers. Keep intensity low or leave this effect off.</p>
+            </details>
+            <details class="footage-panel creative-panel">
+              <summary>Visual layers</summary>
+              <p class="microcopy">Add up to four transparent layers above your background.</p>
+              <label class="field"><span>Layer combination</span><select id="visualLook">
+                <option value="orbital">Orbital dust</option>
+                <option value="runway">Midnight runway</option>
+                <option value="silk">Silk and light</option>
+              </select></label>
+              <div class="footage-actions"><button type="button" id="visualLookAdd">Add two layers</button></div>
+              <label class="field"><span>Pattern</span><select id="visualLayerPattern"></select></label>
+              <div class="footage-actions"><button type="button" id="vjAdd">Add visual layer</button></div>
+              <select id="vjLayerSelect" aria-label="Layer" hidden></select>
+              <div class="footage-actions">
+                <button type="button" id="visualLayerUp" aria-label="Move layer up" title="Move layer up">↑</button>
+                <button type="button" id="visualLayerDown" aria-label="Move layer down" title="Move layer down">↓</button>
+                <button type="button" id="vjRemove">Remove visual layer</button>
+              </div>
+              <div id="vjEditor" class="two-columns" hidden></div>
+              <div id="visualVariationActions" class="footage-actions" hidden>
+                <button type="button" id="visualVariation">Vary this layer</button>
+                <button type="button" id="restoreVariation">Undo variation</button>
+              </div>
             </details>
             <div class="asset-grid">
               <div>
@@ -241,7 +275,7 @@
         </details>
 
         <details open>
-          <summary data-section="transcribe" style="--section-tint: #65e4b1"><span class="section-mark" aria-hidden="true">◉</span><span class="section-name" id="transcriptionSectionName">Local transcription</span></summary>
+          <summary data-section="transcribe"><span class="section-mark" aria-hidden="true">◉</span><span class="section-name" id="transcriptionSectionName">Local transcription</span></summary>
           <div class="section-body compact-fields">
             <div class="two-columns">
               <label class="field model-field"><span>AI model</span>
@@ -282,7 +316,7 @@
         </details>
 
         <details open>
-          <summary data-section="sync" style="--section-tint: #ffc66d"><span class="section-mark" aria-hidden="true">◐</span><span class="section-name">Sync &amp; timing</span></summary>
+          <summary data-section="sync"><span class="section-mark" aria-hidden="true">◐</span><span class="section-name">Sync &amp; timing</span></summary>
           <div class="section-body compact-fields">
             <div class="sync-summary" id="syncSummary"><b>—</b><span>No audio analysis</span></div>
             <div class="two-columns">
@@ -313,7 +347,7 @@
         </details>
 
         <details open>
-          <summary data-section="type" style="--section-tint: #ff3d7f"><span class="section-mark" aria-hidden="true">A</span><span class="section-name">Typography</span></summary>
+          <summary data-section="type"><span class="section-mark" aria-hidden="true">A</span><span class="section-name">Typography</span></summary>
           <div class="section-body compact-fields">
             <label class="field"><span>Text space</span>
               <select id="textSpace">
@@ -395,11 +429,16 @@
             <label class="toggle-row small"><input id="beatReactToggle" type="checkbox" checked /><span><b>Beat reaction</b><small>Pulse to the detected beat</small></span></label>
             <label class="range-field"><span>Outline <output id="strokeWidthOut">3</output></span><input id="strokeWidth" type="range" min="0" max="14" value="3" /></label>
             <label class="range-field"><span>Shadow <output id="shadowOut">7</output></span><input id="shadow" type="range" min="0" max="24" value="7" /></label>
+            <details class="footage-panel creative-panel">
+              <summary>Text FX</summary>
+              <p class="microcopy">The shader and geometry controls work independently. Strobe can affect photosensitive viewers.</p>
+              <div id="textFxEditor" class="two-columns"></div>
+            </details>
           </div>
         </details>
 
         <details>
-          <summary data-section="visual" style="--section-tint: #8f5bff"><span class="section-mark" aria-hidden="true">❋</span><span class="section-name">Visual dynamics</span></summary>
+          <summary data-section="visual"><span class="section-mark" aria-hidden="true">❋</span><span class="section-name">Visual dynamics</span></summary>
           <div class="section-body compact-fields">
             <label class="range-field"><span>Background shade <output id="shadeOut">28%</output></span><input id="shade" type="range" min="0" max="85" value="28" /></label>
             <label class="range-field"><span>Visual intensity <output id="visualIntensityOut">90%</output></span><input id="visualIntensity" type="range" min="0" max="150" value="90" /></label>
@@ -414,7 +453,7 @@
         </details>
 
         <details>
-          <summary data-section="export" style="--section-tint: #4de2ff"><span class="section-mark" aria-hidden="true">▤</span><span class="section-name">Canvas &amp; export</span></summary>
+          <summary data-section="export"><span class="section-mark" aria-hidden="true">▤</span><span class="section-name">Canvas &amp; export</span></summary>
           <div class="section-body compact-fields">
             <label class="field"><span>Format</span>
               <select id="aspectSelect">
@@ -447,7 +486,7 @@
       </aside>
 
       <div class="panel-grip studio-grip" id="studioGrip" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="studioPanel" aria-label="Resize Studio panel" title="Resize Studio panel"></div>
-      <section class="preview-column">
+      <section class="preview-column" id="previewPanel">
         <div class="preview-toolbar">
           <div><strong>Live preview</strong><span id="previewResolution">1920 × 1080 · 30 fps</span></div>
           <div class="preview-tools">
@@ -469,6 +508,7 @@
             <div id="stageTexture"></div>
             <div class="safe-area" id="safeArea" hidden></div>
             <div class="lyric-display" id="lyricDisplay" aria-live="off"></div>
+            <canvas id="creativeTextCanvas" hidden aria-hidden="true"></canvas>
       <div class="no-audio-hint" id="noAudioHint">Add a song or scrub the timeline to preview</div>
           </div>
         </div>
@@ -507,7 +547,7 @@
         </details>
 
         <div class="timeline-tools">
-          <button type="button" id="clearLyricsButton" aria-label="Clear all lyrics" title="Clear all lyrics">Clear</button>
+          <button type="button" id="clearLyricsButton" aria-label="Clear all lyrics" title="Clear all lyrics">Clear text</button>
           <button type="button" id="sortCuesButton">Sort</button>
           <button type="button" id="nudgeBackButton">−0.1s</button>
           <button type="button" id="nudgeForwardButton">+0.1s</button>
@@ -553,26 +593,32 @@
         <button id="navZoomOut" type="button" title="Zoom out (-)">− Zoom</button>
         <input id="timelineZoom" type="range" min="0" max="100" step="0.1" value="0" aria-label="Timeline zoom" title="Zoom around the playhead. Ctrl/Cmd + wheel zooms at the pointer on every track." />
         <button id="navZoomIn" type="button" title="Zoom in (+)">+ Zoom</button>
-        <output id="timelineSpan" aria-label="Visible timeline duration">0 s</output>
+        <output id="timelineSpan" aria-label="Visible timeline interval">0:00 → 0:08</output>
         <button id="navFitAll" type="button" title="Fit all (Backslash / Shift+Z)">Fit all</button>
         <button id="navFitSelection" type="button" title="Fit selection (F)">Fit selection</button>
         <button id="navFitRange" type="button" title="Fit IN/OUT (Shift+R)">Fit IN/OUT</button>
         <button id="navPlayhead" type="button" title="Center playhead (Shift+P)">Playhead</button>
         <button id="navPanRight" type="button" title="Pan right (Page Down)">→</button>
       </nav>
-      <div class="timeline-canvas-wrap" id="timelineWrap"><canvas id="timelineCanvas"></canvas></div>
-      <div class="footage-lane-title"><strong>Background footage</strong><span>Drag = move · edges = trim · double click = edit</span><div id="footageTools" class="footage-tools" hidden><button id="footageSplit" type="button">Split at playhead</button><button id="footageDuplicate" type="button">Duplicate clip</button><button id="footageRemove" type="button">Remove clip</button></div></div>
+      <div id="timelineScroll" class="timeline-scrollbar" tabindex="0" role="region" aria-label="Scroll timeline horizontally"><div id="timelineScrollTrack"></div></div>
+      <div class="timeline-lane-head lyrics-lane-head"><strong id="textTimelineTitle">Lyrics timeline</strong><span class="lane-key audio-lane-key">Audio waveform</span></div>
+      <div class="timeline-canvas-wrap" id="timelineWrap"><canvas id="timelineCanvas" aria-labelledby="textTimelineTitle"></canvas></div>
+      <div class="timeline-lane-head footage-lane-title"><strong>Video &amp; image tracks</strong><span class="lane-key video-lane-key">Video</span><span class="lane-key image-lane-key">Images</span><div id="footageTools" class="footage-tools" hidden><button id="footageSplit" type="button">Split at playhead</button><button id="footageDuplicate" type="button">Duplicate clip</button><button id="footageRemove" type="button">Remove clip</button></div></div>
       <div id="footageLane" class="footage-lane" role="region" aria-label="Background footage"></div>
-      <div class="effects-lane-header"><strong>Effects timeline</strong><select id="effectKind" aria-label="Effect type"></select><button id="effectAdd" class="button secondary" type="button">Add FX at playhead</button><small>Drag FX to move; drag edges to resize. Alt disables snapping.</small></div>
+      <div class="timeline-lane-head effects-lane-header"><strong>Effects timeline</strong><button id="generateRandomLook" class="button random-look-button" type="button" title="Generate coordinated visual layers and editable timeline effects">Generate random look</button><select id="effectKind" aria-label="Effect type"></select><button id="effectAdd" class="button secondary" type="button">Add FX at playhead</button><small>Drag FX to move; drag edges to resize. Alt disables snapping.</small></div>
       <div id="effectsLane" class="effects-lane" tabindex="0" role="region" aria-label="Effects timeline"></div>
       <div class="export-range-controls">
-        <button id="markExportIn" type="button">Set IN (I)</button><input id="exportIn" type="number" min="0" step="0.01" aria-label="Export IN seconds">
-        <button id="markExportOut" type="button">Set OUT (O)</button><input id="exportOut" type="number" min="0" step="0.01" aria-label="Export OUT seconds">
-        <button id="clearExportRange" type="button">Full timeline</button><span id="exportRangeSummary"></span>
-        <label>Timeline <select id="timelineDurationMode"><option value="auto">Auto</option><option value="custom">Custom</option></select></label>
-        <input id="timelineDurationInput" type="number" min="0.5" step="0.1" aria-label="Timeline duration seconds"><span>s</span>
+        <div class="range-group" role="group" aria-label="Export range">
+          <div class="range-pair"><button id="markExportIn" type="button">Set IN (I)</button><input id="exportIn" type="number" min="0" step="0.01" aria-label="Export IN seconds"></div>
+          <div class="range-pair"><button id="markExportOut" type="button">Set OUT (O)</button><input id="exportOut" type="number" min="0" step="0.01" aria-label="Export OUT seconds"></div>
+          <button id="clearExportRange" type="button">Full timeline</button><output id="exportRangeSummary"></output>
+        </div>
+        <div class="range-group" role="group" aria-label="Timeline length">
+          <label for="timelineDurationMode">Timeline length</label>
+          <select id="timelineDurationMode"><option value="auto">Auto</option><option value="custom">Custom</option></select>
+          <input id="timelineDurationInput" type="number" min="0.5" step="0.1" aria-label="Timeline duration seconds"><span>s</span>
+        </div>
       </div>
-      <div id="timelineScroll" class="timeline-scrollbar" tabindex="0" role="region" aria-label="Scroll timeline"><div id="timelineScrollTrack"></div></div>
       <div class="dock-foot">
         <div class="word-nudge">
           <span id="selectedWordLabel">no word selected</span>
@@ -586,6 +632,48 @@
     </section>
     </main>
   </div>
+
+  <dialog id="mediaTrimDialog" class="modal" aria-labelledby="mediaTrimTitle">
+    <div class="modal-card">
+    <header><h2 id="mediaTrimTitle">Trim source</h2><button id="mediaTrimClose" class="icon-button" type="button" aria-label="Close">×</button></header>
+    <div class="settings-content">
+      <p id="mediaTrimName"></p>
+      <video id="mediaTrimVideo" controls playsinline preload="metadata" hidden></video>
+      <audio id="mediaTrimAudio" controls preload="metadata" style="width:100%" hidden></audio>
+      <div class="trim-monitor">
+        <div class="trim-readout">
+          <strong id="trimClock"></strong>
+          <span><span>Selection duration</span> <b id="trimLength"></b></span>
+        </div>
+        <div id="trimRail">
+          <div id="trimTicks"></div>
+          <div class="trim-strip">
+            <canvas id="trimFrames" width="1440" height="90" aria-hidden="true"></canvas>
+            <div class="trim-kept"></div>
+            <div id="trimCursor"></div>
+            <div class="trim-handle" id="trimLeft" role="slider" tabindex="0" aria-label="IN">IN</div>
+            <div class="trim-handle" id="trimRight" role="slider" tabindex="0" aria-label="OUT">OUT</div>
+          </div>
+        </div>
+        <div class="trim-times"><span id="trimStart"></span><span id="trimEnd"></span></div>
+      </div>
+      <div class="two-columns">
+        <label class="field"><span>Source IN (s)</span><input id="mediaTrimIn" type="number" min="0" step=".001"></label>
+        <label class="field"><span>Source OUT (s)</span><input id="mediaTrimOut" type="number" min="0" step=".001"></label>
+      </div>
+      <div class="footage-actions">
+        <button id="mediaTrimHereIn" type="button">Set IN at preview cursor</button>
+        <button id="mediaTrimHereOut" type="button">Set OUT at preview cursor</button>
+        <button id="mediaTrimPreview" type="button">Play selection</button>
+      </div>
+      <p id="mediaTrimStatus" role="status" aria-live="polite"></p>
+      <div class="settings-actions">
+        <button id="mediaTrimReset" class="button secondary" type="button">Use full source</button>
+        <button id="mediaTrimApply" class="button primary" type="button">Apply trim</button>
+      </div>
+    </div>
+    </div>
+  </dialog>
 
   <dialog id="onboardingDialog" class="modal onboarding-modal" aria-labelledby="onboardingTitle">
     <div class="modal-card onboarding-card">
@@ -632,7 +720,7 @@
       <header><div><span class="eyebrow">PHRASYNC</span><h2>Settings &amp; about</h2></div><button class="icon-button" value="cancel" aria-label="Close">×</button></header>
       <div class="settings-content">
         <section class="integration-card about-card">
-          <div class="integration-heading"><div><strong>Phrasync</strong><span id="aboutVersion">Version 0.5.2</span></div><span class="integration-badge">FREE · LOCAL</span></div>
+          <div class="integration-heading"><div><strong>Phrasync</strong><span id="aboutVersion">Version 0.5.3</span></div><span class="integration-badge">FREE · LOCAL</span></div>
           <p>Local lyric-video and subtitle studio. Transcription, editing and rendering run on your computer.</p>
           <p><span>Created by</span> <strong>Giovanni De Miccoli</strong></p>
           <nav class="author-links" aria-label="Developer links">
@@ -749,6 +837,7 @@
   <script src="/static/app-ocean.js" defer></script>
   <script src="/static/app-text-orientation.js" defer></script>
   <script src="/static/app-ui.js" defer></script>
+  <script src="/static/app-canvas.js" defer></script>
   <script src="/static/app-fonts.js" defer></script>
   <script src="/static/app-lyrics.js" defer></script>
   <script src="/static/app-visuals.js" defer></script>
@@ -757,9 +846,15 @@
   <script src="/static/footage-decoder.js" defer></script>
   <script src="/static/media-effects.js" defer></script>
   <script src="/static/effect-automation.js" defer></script>
+  <script src="/static/creative-fx.js" defer></script>
+  <script src="/static/creative-text.js" defer></script>
+  <script src="/static/app-creative.js" defer></script>
+  <script src="/static/app-random-look.js" defer></script>
   <script src="/static/app-background-bridge.js" defer></script>
   <script src="/static/app-effect-tracks.js" defer></script>
   <script src="/static/visual-clips.js" defer></script>
+  <script src="/static/app-footage-trim.js" defer></script>
+  <script src="/static/app-media-trim.js" defer></script>
   <script src="/static/app-footage.js" defer></script>
   <script src="/static/app-media-bin.js" defer></script>
   <script src="/static/app-editor-tools.js" defer></script>

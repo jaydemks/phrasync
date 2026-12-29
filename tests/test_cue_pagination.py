@@ -30,6 +30,7 @@ let selectedCueId = 'cue-0', currentCueId = null, selectedWordIndex = 0, tapQueu
 const els = {cueList: new Element('div'), cueCount: new Element('span'), lyricsScroll: new Element('div')};
 const normalizeCues = () => {}, updateWordLabel = () => {}, updateDurationUI = () => {}, scheduleSave = () => {}, seekTo = () => {};
 const $$ = (selector, root) => root.querySelectorAll(selector);
+const t = value => document.documentElement.lang === 'it' ? ({cue: 'frase', cues: 'frasi'}[value] || value) : value;
 """
     checks = r"""
 const cards = () => els.cueList.querySelectorAll('.cue-card');
@@ -66,6 +67,7 @@ assert.equal(selectedCueId, project.cues[204].id);
 assert.ok(cards().some(c => c.dataset.id === selectedCueId));
 document.documentElement.lang = 'it'; document.events['phrasync-language-change']();
 assert.equal(nav().children[0].textContent, 'Precedente');
+assert.equal(els.cueCount.textContent, `${project.cues.length} frasi`);
 project.cues = project.cues.slice(0, 3); selectedCueId = project.cues[0].id; renderCueList();
 assert.equal(cards().length, 3);
 assert.equal(els.cueList.children.length, 3); // unchanged short-project layout

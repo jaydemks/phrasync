@@ -1,8 +1,38 @@
 import time
+import threading
 
 import pytest
 
 from phrasync import model_download as download
+
+
+def _simulated_transfer(model, target, channel):
+    with channel:
+        channel.send(("size", 10000))
+        partial = target / "test.incomplete"
+        while True:
+            with partial.open("ab") as output:
+                output.write(b"data")
+            channel.send(("bytes", {"transfer": partial.stat().st_size, "reconstruction": 0}))
+            time.sleep(.04)
+
+
+def test_cancel_stops_the_download_process_and_disk_writes(tmp_path, monkeypatch):
+    stop = threading.Event()
+    monkeypatch.setattr(download, "_download_worker", _simulated_transfer)
+
+    def progress(_value, _message, details):
+        if details["downloadedBytes"] > 0:
+            stop.set()
+
+    with pytest.raises(download.ModelDownloadCancelled):
+        download.ensure_model("tiny", tmp_path, progress=progress, cancel_check=stop.is_set)
+    target = download.model_path(tmp_path, "tiny")
+    partial = target / "test.incomplete"
+    size = partial.stat().st_size
+    time.sleep(.2)
+    assert partial.stat().st_size == size > 0
+    assert not download.model_is_ready(target)
 
 
 def test_headless_hub_callbacks_keep_transfer_and_reconstruction_separate():

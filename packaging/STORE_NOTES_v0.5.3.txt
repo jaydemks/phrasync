@@ -1,0 +1,9 @@
+Phrasync 0.5.3
+
+Trim video and audio before editing. Drag IN and OUT on the source timeline, use I and O, or enter exact times. Video thumbnails show the section you keep. We also fixed a preview timing issue when seeking near the end of long videos.
+
+Import MOV footage and arrange up to eight tracks. Drag clips from Studio, position transparent logos and cover art, and use optional automatic trimming where clips overlap.
+
+Generate a random look with editable visual layers and timed effects. Combine new text animation, shaders and 3D movement with music reactive backgrounds.
+
+The View menu lets you hide panels. The timeline is easier to navigate, and projects keep their aspect ratio and frame rate. MP4 export preserves text shadows and glow, improves text edges and runs faster on tested 4K projects. Stopping transcription also stops the model download.

@@ -109,6 +109,11 @@ v.seeking=true;c.window.VFMedia.syncVideo(v,12,1,true);assert.equal(seeks,0);
 v.seeking=false;clock=7;c.window.VFMedia.syncVideo(v,7.02,1,true);assert.equal(seeks,0);assert(v.playbackRate>1);
 clock=7.03;c.window.VFMedia.syncVideo(v,7.02,1,true);assert(v.playbackRate<1);
 c.window.VFMedia.syncVideo(v,2,.5,false);assert(v.paused);assert.equal(clock,2);assert.equal(v.playbackRate,.5);
+const target=14396.5+2/30;
+c.window.VFMedia.syncVideo(v,target,1,false);
+assert.equal(Math.floor(clock*1e6),14396566667);
+const count=seeks;
+c.window.VFMedia.syncVideo(v,target,1,false);assert.equal(seeks,count);
 """.replace('SOURCE',json.dumps(source))
     result=subprocess.run([shutil.which('node'),'-'],input=script,text=True,capture_output=True,timeout=10)
     assert result.returncode == 0, result.stderr
